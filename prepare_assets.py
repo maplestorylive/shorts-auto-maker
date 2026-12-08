@@ -58,7 +58,7 @@ async def main():
         # 3. 무료 AI 이미지 다운로드 (Pollinations.ai)
         img_path = f"public/img_{i}.jpg"
         encoded_prompt = urllib.parse.quote(prompt)
-                img_url = f"https://picsum.photos/1080/1470?random={i}"
+        img_url = f"https://picsum.photos/1080/1470?random={i}"
         req = urllib.request.Request(img_url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=60) as resp, open(img_path, "wb") as out:
             out.write(resp.read())
