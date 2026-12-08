@@ -34,7 +34,9 @@ jobs:
       - name: Generate Audio & Images
         env:
           PAYLOAD_JSON: ${{ toJson(github.event.client_payload) }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
         run: python prepare_assets.py
+
 
       - name: Render Video with Remotion
         run: npx remotion render src/index.ts ShortsVideo out/video.mp4 --props=./public/props.json
