@@ -41,4 +41,3 @@ jobs:
         with:
           name: shorts-video
           path: out/video.mp4
-
