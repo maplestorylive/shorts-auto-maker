@@ -26,7 +26,7 @@ else:
         "prompt5": "city street coffee"
     }
 
-VOICE = "ko-KR-SunHiNeural"
+VOICE = "en-US-AvaMultilingualNeural"
 FPS = 30
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 
