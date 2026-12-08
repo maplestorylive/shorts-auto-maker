@@ -32,7 +32,6 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
 
-  // 짝수/홀수 장면에 따라 부드럽게 확대·축소 교차
   const scale =
     index % 2 === 0
       ? interpolate(frame, [0, durationInFrames], [1, 1.08], {
@@ -46,14 +45,13 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
     <AbsoluteFill>
       <Audio src={staticFile(scene.audioFile)} />
 
-      {/* 하단 이미지 영역 */}
+      {/* 전체 화면 배경 이미지 */}
       <div
         style={{
           position: "absolute",
-          top: 450,
-          left: 0,
+          inset: 0,
           width: 1080,
-          height: 1470,
+          height: 1920,
           overflow: "hidden",
         }}
       >
@@ -66,22 +64,22 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
             transform: `scale(${scale})`,
           }}
         />
-        {/* 자막 가독성을 위한 은은한 어두운 그라데이션 */}
+        {/* 제목·자막 가독성을 위한 은은한 어두운 필터 */}
         <div
           style={{
             position: "absolute",
             inset: 0,
             background:
-              "linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0) 35%, rgba(0,0,0,0.45) 100%)",
+              "linear-gradient(to bottom, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.15) 30%, rgba(0,0,0,0.2) 70%, rgba(0,0,0,0.55) 100%)",
           }}
         />
       </div>
 
-      {/* 2줄 깔끔한 자막 (단어 중간 끊김 방지) */}
+      {/* 중앙 2줄 자막 */}
       <div
         style={{
           position: "absolute",
-          top: 860,
+          top: 900,
           left: 0,
           width: "100%",
           display: "flex",
@@ -93,14 +91,14 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
         <div
           style={{
             fontFamily,
-            fontSize: 58,
+            fontSize: 60,
             fontWeight: 900,
             color: "#FFFFFF",
             textAlign: "center",
             lineHeight: 1.35,
             wordBreak: "keep-all",
             textShadow:
-              "-4px -4px 0 #000, 4px -4px 0 #000, -4px 4px 0 #000, 4px 4px 0 #000, 0 6px 18px rgba(0,0,0,0.7)",
+              "-4px -4px 0 #000, 4px -4px 0 #000, -4px 4px 0 #000, 4px 4px 0 #000, 0 6px 18px rgba(0,0,0,0.8)",
           }}
         >
           {scene.text}
@@ -112,8 +110,7 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
 
 export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
   return (
-    <AbsoluteFill style={{ backgroundColor: "#FBF8F1" }}>
-      {/* 장면 순차 재생 */}
+    <AbsoluteFill style={{ backgroundColor: "#000000" }}>
       <Series>
         {scenes.map((scene, index) => (
           <Series.Sequence
@@ -125,19 +122,17 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
         ))}
       </Series>
 
-      {/* 상단 고정 노란 제목 영역 */}
+      {/* 상단 고정 노란 제목 (투명 배경 위 오버레이) */}
       <div
         style={{
           position: "absolute",
-          top: 0,
+          top: 180,
           left: 0,
           width: 1080,
-          height: 450,
-          backgroundColor: "#FBF8F1",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          padding: "110px 40px 20px 40px",
+          padding: "0 40px",
           boxSizing: "border-box",
         }}
       >
@@ -153,7 +148,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
             textAlign: "center",
             lineHeight: 1.2,
             wordBreak: "keep-all",
-            boxShadow: "0 8px 20px rgba(0,0,0,0.08)",
+            boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
           }}
         >
           {topTitle}
