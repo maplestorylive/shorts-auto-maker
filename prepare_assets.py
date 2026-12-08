@@ -10,7 +10,7 @@ os.makedirs("public", exist_ok=True)
 
 # Make.com에서 받은 데이터 로드 (수동 테스트 시 기본 샘플 사용)
 raw_payload = os.environ.get("PAYLOAD_JSON", "").strip()
-if raw_payload:
+if raw_payload and raw_payload not in ("null", "{}"):
     data = json.loads(raw_payload)
 else:
     data = {
