@@ -64,9 +64,10 @@ def fetch_pixabay_image(query, save_path, index):
 
 async def main():
     scenes = []
+    script = data.get("script", data)
     for i in range(1, 6):
-        text = data.get(f"narration{i}", "").strip()
-        prompt = data.get(f"prompt{i}", "modern city").strip()
+        text = script.get(f"narration{i}", "").strip()
+        prompt = script.get(f"prompt{i}", "modern city").strip()
         if not text:
             continue
 
