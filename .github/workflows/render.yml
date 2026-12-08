@@ -5,6 +5,9 @@ on:
   repository_dispatch:
     types: [render-shorts]
 
+permissions:
+  contents: write
+
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -37,12 +40,19 @@ jobs:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
         run: python prepare_assets.py
 
-
       - name: Render Video with Remotion
         run: npx remotion render src/index.ts ShortsVideo out/video.mp4 --props=./public/props.json
 
-      - name: Upload Video Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: shorts-video
-          path: out/video.mp4
+      - name: Publish Video & Notify Make.com
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
+          TOP_TITLE: ${{ github.event.client_payload.top_title || '캐나다 카페 주문 영어' }}
+          CAPTION: ${{ github.event.client_payload.caption || '' }}
+        run: |
+          TAG="video-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" out/video.mp4 --title "$TAG" --notes "Auto-generated shorts"
+          VIDEO_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/video.mp4"
+          jq -n --arg url "$VIDEO_URL" --arg title "$TOP_TITLE" --arg caption "$CAPTION" \
+            '{video_url: $url, top_title: $title, caption: $caption}' | \
+            curl -X POST "$MAKE_WEBHOOK_URL" -H "Content-Type: application/json" -d @-
