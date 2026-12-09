@@ -2,7 +2,6 @@ import React from "react";
 import {
   AbsoluteFill,
   Audio,
-  Html5Audio,
   Img,
   OffthreadVideo,
   Series,
@@ -29,6 +28,7 @@ export type SceneItem = {
   mediaFile: string;
   durationInFrames: number;
   cues?: SubtitleCue[];
+  statLabel?: string;
 };
 
 export type ShortsProps = {
@@ -36,13 +36,11 @@ export type ShortsProps = {
   scenes: SceneItem[];
 };
 
-// 숫자·금액·날짜·영문 약어를 자동으로 노란색 강조
 const HIGHLIGHT_REGEX =
   /([A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|CAD|USD|KRW)?)/g;
 
-// 장면에서 가장 임팩트 있는 핵심 수치 1개 추출 (글래스 카드용)
-const STAT_BADGE_REGEX =
-  /(\$?\d[\d,.]*(?:%|달러|원|년|월|일|개월|배|CAD|USD|KRW))/;
+const STAT_MATCH_REGEX =
+  /(\$?)(\d+(?:[.,]\d+)?)(%|달러|원|년|월|일|개월|배|CAD|USD|KRW)/;
 
 const renderHighlightedText = (text: string) => {
   const parts = text.split(HIGHLIGHT_REGEX);
@@ -59,6 +57,95 @@ const renderHighlightedText = (text: string) => {
   });
 };
 
+const AnimatedStatBadge: React.FC<{
+  rawMatch: RegExpMatchArray;
+  label?: string;
+}> = ({ rawMatch, label }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const prefix = rawMatch[1] || "";
+  const targetNum = parseFloat(rawMatch[2].replace(/,/g, ""));
+  const suffix = rawMatch[3] || "";
+  const hasDecimal = rawMatch[2].includes(".");
+  const decimals = hasDecimal ? rawMatch[2].split(".")[1].length : 0;
+
+  // 등장 애니메이션 (0~18프레임)
+  const enterSpring = spring({
+    frame: Math.max(0, frame - 3),
+    fps,
+    config: { damping: 13, stiffness: 200, mass: 0.65 },
+  });
+
+  // 0 -> 목표 수치 카운트업 (4~26프레임)
+  const countProgress = interpolate(frame, [4, 26], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const easedCount = 1 - Math.pow(1 - countProgress, 3);
+  const currentVal = targetNum * easedCount;
+  const formattedNumber = hasDecimal
+    ? currentVal.toFixed(decimals)
+    : Math.round(currentVal).toLocaleString();
+
+  // 등장 이후 미세한 리듬 펄스
+  const pulse = 1 + Math.sin(frame * 0.18) * 0.025;
+  const scale = interpolate(enterSpring, [0, 1], [0.72, 1]) * pulse;
+  const translateY = interpolate(enterSpring, [0, 1], [36, 0]);
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 630,
+        left: 0,
+        width: "100%",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: 8,
+        transform: `translateY(${translateY}px) scale(${scale})`,
+        opacity: enterSpring,
+        zIndex: 4,
+      }}
+    >
+      {label && (
+        <div
+          style={{
+            fontFamily,
+            backgroundColor: "rgba(0, 0, 0, 0.75)",
+            color: "#FFFFFF",
+            fontSize: 28,
+            fontWeight: 700,
+            padding: "6px 20px",
+            borderRadius: 999,
+            letterSpacing: "0.5px",
+          }}
+        >
+          {label}
+        </div>
+      )}
+      <div
+        style={{
+          fontFamily,
+          backgroundColor: "rgba(17, 17, 17, 0.84)",
+          border: "3px solid #F4D03F",
+          borderRadius: 24,
+          padding: "16px 42px",
+          color: "#F4D03F",
+          fontSize: 76,
+          fontWeight: 900,
+          lineHeight: 1.05,
+          letterSpacing: "-1px",
+          boxShadow: "0 14px 34px rgba(0,0,0,0.55)",
+        }}
+      >
+        {`${prefix}${formattedNumber}${suffix}`}
+      </div>
+    </div>
+  );
+};
+
 const SceneView: React.FC<{
   scene: SceneItem;
   index: number;
@@ -69,24 +156,29 @@ const SceneView: React.FC<{
   const sceneDuration = Math.max(scene.durationInFrames, 1);
   const isLastScene = index === totalScenes - 1;
 
-  // 부드러운 장면 전환 페이드인
-  const sceneFade = interpolate(frame, [0, 6], [0.4, 1], {
+  const sceneFade = interpolate(frame, [0, 6], [0.45, 1], {
     extrapolateRight: "clamp",
   });
 
-  // 이미지일 때만 줌인/줌아웃 적용 (영상은 자체 움직임 유지)
-  const scale =
+  // 정적 이미지를 지루하지 않게 움직이는 줌/패닝 모션
+  const zoomScale =
     scene.mediaType === "image"
       ? index % 2 === 0
-        ? interpolate(frame, [0, sceneDuration], [1, 1.12], {
+        ? interpolate(frame, [0, sceneDuration], [1.02, 1.14], {
             extrapolateRight: "clamp",
           })
-        : interpolate(frame, [0, sceneDuration], [1.12, 1], {
+        : interpolate(frame, [0, sceneDuration], [1.14, 1.02], {
             extrapolateRight: "clamp",
           })
       : 1;
 
-  // 현재 프레임에 맞는 칼싱크 자막 찾기
+  const panX =
+    scene.mediaType === "image"
+      ? interpolate(frame, [0, sceneDuration], [-18, 18], {
+          extrapolateRight: "clamp",
+        })
+      : 0;
+
   const cues =
     scene.cues && scene.cues.length > 0
       ? scene.cues
@@ -96,41 +188,30 @@ const SceneView: React.FC<{
     cues.find((c) => frame >= c.startFrame && frame <= c.endFrame) ||
     cues[cues.length - 1];
 
-  // 자막 팝인(Pop-in) 애니메이션
+  const cueLocalFrame = Math.max(0, frame - activeCue.startFrame);
   const pop = spring({
-    frame: Math.max(0, frame - activeCue.startFrame),
+    frame: cueLocalFrame,
     fps,
-    config: { damping: 14, stiffness: 220, mass: 0.6 },
+    config: { damping: 14, stiffness: 230, mass: 0.6 },
   });
-  const textScale = interpolate(pop, [0, 1], [0.88, 1]);
-  const textOpacity = interpolate(pop, [0, 1], [0.3, 1]);
+  const textScale = interpolate(pop, [0, 1], [0.9, 1]);
+  const textOpacity = interpolate(pop, [0, 1], [0.25, 1]);
+  const textY = interpolate(pop, [0, 1], [16, 0]);
 
-  // 핵심 숫자 글래스 카드 애니메이션
-  const statMatch = scene.text.match(STAT_BADGE_REGEX);
-  const heroStat = statMatch ? statMatch[1] : null;
-  const badgePop = spring({
-    frame: Math.max(0, frame - 4),
-    fps,
-    config: { damping: 12, stiffness: 180, mass: 0.7 },
-  });
-  const badgeScale = interpolate(badgePop, [0, 1], [0.7, 1]);
-  const badgeY = interpolate(badgePop, [0, 1], [30, 0]);
+  const statMatch = scene.text.match(STAT_MATCH_REGEX);
+  const subtitleTop = statMatch ? 890 : 820;
 
-  // 마지막 컷 CTA 배너 슬라이드업 애니메이션
   const ctaPop = spring({
-    frame: Math.max(0, frame - 10),
+    frame: Math.max(0, frame - 8),
     fps,
     config: { damping: 15, stiffness: 160, mass: 0.8 },
   });
-  const ctaY = interpolate(ctaPop, [0, 1], [80, 0]);
+  const ctaY = interpolate(ctaPop, [0, 1], [70, 0]);
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
       <Audio src={staticFile(scene.audioFile)} />
-      {/* 효과음(선택): public/pop.mp3 업로드 후 아래 주석 해제 */}
-      {/* <Audio src={staticFile("pop.mp3")} volume={0.25} /> */}
 
-      {/* 전체 화면 배경 (영상 또는 이미지) */}
       <div
         style={{
           position: "absolute",
@@ -157,93 +238,67 @@ const SceneView: React.FC<{
               width: "100%",
               height: "100%",
               objectFit: "cover",
-              transform: `scale(${scale})`,
+              transform: `translateX(${panX}px) scale(${zoomScale})`,
             }}
           />
         )}
 
-        {/* 자막 가독성을 높이는 어두운 그라데이션 필터 */}
+        {/* 상단 제목 및 중앙/하단 자막 가독성 강화 오버레이 */}
         <div
           style={{
             position: "absolute",
             inset: 0,
             background:
-              "linear-gradient(to bottom, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.35) 30%, rgba(0,0,0,0.48) 60%, rgba(0,0,0,0.72) 100%)",
+              "linear-gradient(to bottom, rgba(0,0,0,0.6) 0%, rgba(0,0,0,0.34) 28%, rgba(0,0,0,0.52) 62%, rgba(0,0,0,0.78) 100%)",
           }}
         />
       </div>
 
-      {/* 핵심 숫자 글래스모피즘 인포그래픽 카드 (수치가 있는 장면에만 자동 표시) */}
-      {heroStat && (
-        <div
-          style={{
-            position: "absolute",
-            top: 670,
-            left: 0,
-            width: "100%",
-            display: "flex",
-            justifyContent: "center",
-            transform: `translateY(${badgeY}px) scale(${badgeScale})`,
-            opacity: badgePop,
-          }}
-        >
-          <div
-            style={{
-              fontFamily,
-              backgroundColor: "rgba(17, 17, 17, 0.72)",
-              border: "3px solid #F4D03F",
-              borderRadius: 24,
-              padding: "18px 46px",
-              color: "#F4D03F",
-              fontSize: 78,
-              fontWeight: 900,
-              letterSpacing: "-1px",
-              boxShadow: "0 12px 32px rgba(0,0,0,0.5)",
-            }}
-          >
-            {heroStat}
-          </div>
-        </div>
+      {/* 핵심 수치 카운트업 배지 */}
+      {statMatch && (
+        <AnimatedStatBadge rawMatch={statMatch} label={scene.statLabel} />
       )}
 
-      {/* 중앙 칼싱크 팝인 자막 */}
+      {/* 중앙 칼싱크 자막 */}
       <div
         style={{
           position: "absolute",
-          top: 900,
+          top: subtitleTop,
           left: 0,
           width: "100%",
           display: "flex",
           justifyContent: "center",
-          padding: "0 70px",
+          padding: "0 64px",
           boxSizing: "border-box",
+          zIndex: 3,
         }}
       >
         <div
           style={{
             fontFamily,
-            fontSize: 64,
+            fontSize: 58,
             fontWeight: 900,
             color: "#FFFFFF",
             textAlign: "center",
-            lineHeight: 1.35,
+            lineHeight: 1.32,
+            maxWidth: 940,
             wordBreak: "keep-all",
-            transform: `scale(${textScale})`,
+            transform: `translateY(${textY}px) scale(${textScale})`,
             opacity: textOpacity,
             textShadow:
-              "-4px -4px 0 #000, 4px -4px 0 #000, -4px 4px 0 #000, 4px 4px 0 #000, 0 6px 18px rgba(0,0,0,0.85)",
+              "-4px -4px 0 #000, 4px -4px 0 #000, -4px 4px 0 #000, 4px 4px 0 #000, 0 8px 22px rgba(0,0,0,0.9)",
           }}
         >
           {renderHighlightedText(activeCue.text)}
         </div>
       </div>
 
-      {/* 마지막 장면 전용 프로필 링크 CTA 배너 */}
+      {/* 마지막 장면 CTA */}
       {isLastScene && (
         <div
           style={{
             position: "absolute",
-            bottom: 240,
+            bottom: 220,
             left: 0,
             width: "100%",
             display: "flex",
@@ -252,22 +307,23 @@ const SceneView: React.FC<{
             boxSizing: "border-box",
             transform: `translateY(${ctaY}px)`,
             opacity: ctaPop,
+            zIndex: 4,
           }}
         >
           <div
             style={{
               fontFamily,
-              backgroundColor: "rgba(244, 208, 63, 0.95)",
+              backgroundColor: "rgba(244, 208, 63, 0.96)",
               color: "#111111",
-              fontSize: 40,
+              fontSize: 38,
               fontWeight: 900,
-              padding: "22px 40px",
+              padding: "20px 38px",
               borderRadius: 50,
               textAlign: "center",
-              boxShadow: "0 10px 30px rgba(0,0,0,0.5)",
+              boxShadow: "0 12px 32px rgba(0,0,0,0.55)",
             }}
           >
-            🍁 프로필 링크에서 혜택·필수템 바로 확인
+            🍁 프로필 링크에서 필수템·혜택 확인
           </div>
         </div>
       )}
@@ -280,7 +336,6 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
   const { durationInFrames } = useVideoConfig();
   const progress = Math.min(100, Math.max(0, (frame / durationInFrames) * 100));
 
-  // 현재 몇 번째 장면인지 계산 (진행 단계 배지용)
   let currentStep = 1;
   let acc = 0;
   for (let i = 0; i < scenes.length; i++) {
@@ -292,8 +347,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
   }
 
   return (
-    <AbsoluteFill style={{ backgroundColor: "#000000" }}>
-
+    <AbsoluteFill style={{ backgroundColor: "#000000", overflow: "hidden" }}>
       <Series>
         {scenes.map((scene, index) => (
           <Series.Sequence
@@ -309,19 +363,20 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
         ))}
       </Series>
 
-      {/* 상단 고정 노란 제목 + 단계 배지 */}
+      {/* 상단 고정 제목 + 단계 배지 */}
       <div
         style={{
           position: "absolute",
-          top: 170,
+          top: 155,
           left: 0,
           width: 1080,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          gap: 18,
+          gap: 14,
           padding: "0 40px",
           boxSizing: "border-box",
+          zIndex: 5,
         }}
       >
         <div
@@ -329,14 +384,14 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
             fontFamily,
             backgroundColor: "#F4D03F",
             color: "#111111",
-            fontSize: 62,
+            fontSize: 58,
             fontWeight: 900,
-            padding: "20px 44px",
+            padding: "18px 40px",
             borderRadius: 14,
             textAlign: "center",
             lineHeight: 1.2,
             wordBreak: "keep-all",
-            boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
+            boxShadow: "0 8px 24px rgba(0,0,0,0.4)",
           }}
         >
           {topTitle}
@@ -344,12 +399,12 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
         <div
           style={{
             fontFamily,
-            backgroundColor: "rgba(0, 0, 0, 0.65)",
+            backgroundColor: "rgba(0, 0, 0, 0.72)",
             border: "2px solid rgba(255, 255, 255, 0.35)",
             color: "#FFFFFF",
-            fontSize: 30,
+            fontSize: 28,
             fontWeight: 800,
-            padding: "8px 26px",
+            padding: "7px 24px",
             borderRadius: 30,
             letterSpacing: "2px",
           }}
@@ -358,7 +413,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
         </div>
       </div>
 
-      {/* 하단 진행 바 (Progress Bar) */}
+      {/* 하단 진행 바 */}
       <div
         style={{
           position: "absolute",
@@ -367,6 +422,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
           width: "100%",
           height: 14,
           backgroundColor: "rgba(255,255,255,0.2)",
+          zIndex: 6,
         }}
       >
         <div
