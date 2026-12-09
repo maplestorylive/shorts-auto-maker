@@ -37,7 +37,7 @@ export type ShortsProps = {
 };
 
 const HIGHLIGHT_REGEX =
-  /([A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
+  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
 
 const STAT_MATCH_REGEX =
   /(\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%|\d+\s*V)/i;
@@ -160,46 +160,61 @@ const SceneView: React.FC<{
   const sceneDuration = Math.max(scene.durationInFrames, 1);
   const isLastScene = index === totalScenes - 1;
 
-  const sceneFade = interpolate(frame, [0, 6], [0.45, 1], {
+  const sceneFade = interpolate(frame, [0, 5], [0.5, 1], {
     extrapolateRight: "clamp",
   });
-
-  const zoomScale =
-    scene.mediaType === "image"
-      ? index % 2 === 0
-        ? interpolate(frame, [0, sceneDuration], [1.02, 1.14], {
-            extrapolateRight: "clamp",
-          })
-        : interpolate(frame, [0, sceneDuration], [1.14, 1.02], {
-            extrapolateRight: "clamp",
-          })
-      : 1;
-
-  const panX =
-    scene.mediaType === "image"
-      ? interpolate(frame, [0, sceneDuration], [-18, 18], {
-          extrapolateRight: "clamp",
-        })
-      : 0;
 
   const cues =
     scene.cues && scene.cues.length > 0
       ? scene.cues
       : [{ text: scene.text, startFrame: 0, endFrame: sceneDuration }];
 
-  const activeCue =
-    cues.find((c) => frame >= c.startFrame && frame <= c.endFrame) ||
-    cues[cues.length - 1];
+  const activeCueIndex = cues.findIndex(
+    (c) => frame >= c.startFrame && frame <= c.endFrame
+  );
+  const resolvedCueIndex =
+    activeCueIndex >= 0 ? activeCueIndex : cues.length - 1;
+  const activeCue = cues[resolvedCueIndex];
 
   const cueLocalFrame = Math.max(0, frame - activeCue.startFrame);
+  const cueDuration = Math.max(activeCue.endFrame - activeCue.startFrame, 1);
+
+  // 자막 큐가 바뀔 때마다 줌/패닝 방향과 마이크로 줌을 교차시켜 지루함 줄이기
+  const motionSeed = index + resolvedCueIndex;
+  const zoomIn = motionSeed % 2 === 0;
+  const cueZoom = zoomIn
+    ? interpolate(cueLocalFrame, [0, cueDuration], [1.03, 1.13], {
+        extrapolateRight: "clamp",
+      })
+    : interpolate(cueLocalFrame, [0, cueDuration], [1.13, 1.03], {
+        extrapolateRight: "clamp",
+      });
+
+  const panDirection = motionSeed % 3 === 0 ? 1 : motionSeed % 3 === 1 ? -1 : 0.5;
+  const cuePanX = interpolate(cueLocalFrame, [0, cueDuration], [-16 * panDirection, 16 * panDirection], {
+    extrapolateRight: "clamp",
+  });
+
+  // 7초 이상 긴 장면에서는 중간 구간에 미세한 마이크로 팝 리듬 추가
+  const longSceneMicroBump =
+    sceneDuration >= 210 && frame > 15
+      ? 1 + Math.sin((frame / sceneDuration) * Math.PI * 4) * 0.015
+      : 1;
+
+  const mediaScale =
+    scene.mediaType === "image"
+      ? cueZoom * longSceneMicroBump
+      : 1 + (longSceneMicroBump - 1);
+  const mediaPanX = scene.mediaType === "image" ? cuePanX : 0;
+
   const pop = spring({
     frame: cueLocalFrame,
     fps,
-    config: { damping: 14, stiffness: 230, mass: 0.6 },
+    config: { damping: 14, stiffness: 240, mass: 0.55 },
   });
-  const textScale = interpolate(pop, [0, 1], [0.9, 1]);
-  const textOpacity = interpolate(pop, [0, 1], [0.25, 1]);
-  const textY = interpolate(pop, [0, 1], [16, 0]);
+  const textScale = interpolate(pop, [0, 1], [0.91, 1]);
+  const textOpacity = interpolate(pop, [0, 1], [0.28, 1]);
+  const textY = interpolate(pop, [0, 1], [15, 0]);
 
   const rawStatMatch = scene.text.match(STAT_MATCH_REGEX);
   const validStatText =
@@ -237,6 +252,7 @@ const SceneView: React.FC<{
               width: "100%",
               height: "100%",
               objectFit: "cover",
+              transform: `scale(${mediaScale})`,
             }}
           />
         ) : (
@@ -246,7 +262,7 @@ const SceneView: React.FC<{
               width: "100%",
               height: "100%",
               objectFit: "cover",
-              transform: `translateX(${panX}px) scale(${zoomScale})`,
+              transform: `translateX(${mediaPanX}px) scale(${mediaScale})`,
             }}
           />
         )}
@@ -350,6 +366,12 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
     }
   }
 
+  const hookSpring = spring({
+    frame,
+    fps: 30,
+    config: { damping: 13, stiffness: 210, mass: 0.65 },
+  });
+
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000", overflow: "hidden" }}>
       <Series>
@@ -376,12 +398,30 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          gap: 14,
+          gap: 12,
           padding: "0 40px",
           boxSizing: "border-box",
           zIndex: 5,
         }}
       >
+        {currentStep === 1 && (
+          <div
+            style={{
+              fontFamily,
+              backgroundColor: "#E74C3C",
+              color: "#FFFFFF",
+              fontSize: 28,
+              fontWeight: 900,
+              padding: "7px 22px",
+              borderRadius: 999,
+              letterSpacing: "0.4px",
+              boxShadow: "0 8px 20px rgba(0,0,0,0.45)",
+              transform: `scale(${interpolate(hookSpring, [0, 1], [0.85, 1])})`,
+            }}
+          >
+            🚨 놓치면 손해 · 핵심 체크
+          </div>
+        )}
         <div
           style={{
             fontFamily,
