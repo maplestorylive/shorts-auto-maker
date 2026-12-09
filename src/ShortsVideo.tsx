@@ -7,7 +7,6 @@ import {
   interpolate,
   staticFile,
   useCurrentFrame,
-  useVideoConfig,
 } from "remotion";
 import { loadFont } from "@remotion/google-fonts/NotoSansKR";
 
@@ -30,16 +29,36 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
   index,
 }) => {
   const frame = useCurrentFrame();
-  const { durationInFrames } = useVideoConfig();
+  const sceneDuration = Math.max(scene.durationInFrames, 1);
 
+  // 장면 길이에 맞춘 부드러운 줌인/줌아웃
   const scale =
     index % 2 === 0
-      ? interpolate(frame, [0, durationInFrames], [1, 1.08], {
+      ? interpolate(frame, [0, sceneDuration], [1, 1.12], {
           extrapolateRight: "clamp",
         })
-      : interpolate(frame, [0, durationInFrames], [1.08, 1], {
+      : interpolate(frame, [0, sceneDuration], [1.12, 1], {
           extrapolateRight: "clamp",
         });
+
+  // 문장 단위로 자막을 쪼개 글자 수 비율에 맞춰 순차 표시
+  const rawSentences = scene.text
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const sentences = rawSentences.length > 0 ? rawSentences : [scene.text];
+  const totalChars = sentences.reduce((acc, s) => acc + s.length, 0) || 1;
+
+  let currentText = sentences[sentences.length - 1];
+  let accumulatedFrames = 0;
+  for (const s of sentences) {
+    const segFrames = (s.length / totalChars) * sceneDuration;
+    if (frame <= accumulatedFrames + segFrames) {
+      currentText = s;
+      break;
+    }
+    accumulatedFrames += segFrames;
+  }
 
   return (
     <AbsoluteFill>
@@ -64,18 +83,18 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
             transform: `scale(${scale})`,
           }}
         />
-        {/* 제목·자막 가독성을 위한 은은한 어두운 필터 */}
+        {/* 자막 가독성을 높인 중앙 강화 어두운 필터 */}
         <div
           style={{
             position: "absolute",
             inset: 0,
             background:
-              "linear-gradient(to bottom, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.15) 30%, rgba(0,0,0,0.2) 70%, rgba(0,0,0,0.55) 100%)",
+              "linear-gradient(to bottom, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.35) 30%, rgba(0,0,0,0.45) 60%, rgba(0,0,0,0.65) 100%)",
           }}
         />
       </div>
 
-      {/* 중앙 2줄 자막 */}
+      {/* 중앙 2줄 자막 (문장별 자동 전환) */}
       <div
         style={{
           position: "absolute",
@@ -91,17 +110,17 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
         <div
           style={{
             fontFamily,
-            fontSize: 60,
+            fontSize: 62,
             fontWeight: 900,
             color: "#FFFFFF",
             textAlign: "center",
             lineHeight: 1.35,
             wordBreak: "keep-all",
             textShadow:
-              "-4px -4px 0 #000, 4px -4px 0 #000, -4px 4px 0 #000, 4px 4px 0 #000, 0 6px 18px rgba(0,0,0,0.8)",
+              "-4px -4px 0 #000, 4px -4px 0 #000, -4px 4px 0 #000, 4px 4px 0 #000, 0 6px 18px rgba(0,0,0,0.85)",
           }}
         >
-          {scene.text}
+          {currentText}
         </div>
       </div>
     </AbsoluteFill>
@@ -111,6 +130,9 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
 export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000" }}>
+      {/* 배경음악: public/bgm.mp3 업로드 후 아래 주석(//)을 해제하세요 */}
+      {/* <Audio src={staticFile("bgm.mp3")} volume={0.12} loop /> */}
+
       <Series>
         {scenes.map((scene, index) => (
           <Series.Sequence
@@ -122,7 +144,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
         ))}
       </Series>
 
-      {/* 상단 고정 노란 제목 (투명 배경 위 오버레이) */}
+      {/* 상단 고정 노란 제목 */}
       <div
         style={{
           position: "absolute",
