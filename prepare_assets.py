@@ -43,7 +43,7 @@ BGM_QUERIES = [
     "calm acoustic background",
     "soft ambient synth",
 ]
-BGM_VOLUME = 0.075
+BGM_VOLUME = 1.0
 
 used_urls = set()
 
