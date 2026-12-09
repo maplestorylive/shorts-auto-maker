@@ -1,4 +1,4 @@
-Name: Render Shorts Video
+name: Render Shorts Video
 
 on:
   workflow_dispatch:
