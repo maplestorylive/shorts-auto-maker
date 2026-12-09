@@ -25,7 +25,7 @@ else:
         "prompt3": "modern suburban house front",
         "narration4": "지금 CRA My Account에서 내 한도를 조회하세요.",
         "prompt4": "person typing laptop desk",
-        "narration5": "더 많은 캐나다 정착 꿀팁은 프로필 링크를 확인해 주세요!",
+        "narration5": "나중에 저장해 두고 프로필 링크에서 필수템도 확인하세요!",
         "prompt5": "canada maple leaf smartphone",
     }
 
@@ -51,6 +51,7 @@ TERM_REPLACEMENTS = {
     r"\bBTA\b": "BRITA",
     r"브리타\s*정수기": "BRITA 정수기",
     r"스테일리스": "스테인리스",
+    r"스테이리스": "스테인리스",
     r"멀티텍": "멀티탭",
     r"돼지콘": "돼지코",
 }
@@ -62,6 +63,7 @@ TTS_PRONUNCIATION_MAP = {
     r"\bRRSP\b": "알알에스피",
     r"\beSIM\b": "이심",
     r"\bBRITA\b": "브리타",
+    r"스테인리스": "스테인리스",
 }
 
 FALLBACK_QUERIES = [
@@ -187,19 +189,21 @@ def fetch_media(query: str, index: int, min_duration: float):
     clean_query = " ".join(re.sub(r"[^\w\s]", " ", query).split()[:4]).strip()
     queries_to_try = [q for q in [clean_query, FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]] if q]
 
-    for q in queries_to_try:
-        img_url = search_pixabay_photo(q)
-        if img_url:
-            save_path = f"public/media_{index}.jpg"
-            download_file(img_url, save_path)
-            return "image", f"media_{index}.jpg"
-
+    # 1순위: 살아 움직이는 영상 클립 우선 탐색
     for q in queries_to_try:
         vid_url = search_pixabay_video(q, min_duration)
         if vid_url:
             save_path = f"public/media_{index}.mp4"
             download_file(vid_url, save_path)
             return "video", f"media_{index}.mp4"
+
+    # 2순위: 영상이 없을 때 세로 사진 탐색
+    for q in queries_to_try:
+        img_url = search_pixabay_photo(q)
+        if img_url:
+            save_path = f"public/media_{index}.jpg"
+            download_file(img_url, save_path)
+            return "image", f"media_{index}.jpg"
 
     fallback_url = f"https://picsum.photos/1080/1920?random={index}"
     save_path = f"public/media_{index}.jpg"
@@ -214,8 +218,8 @@ def fetch_freesound_bgm(save_path: str) -> bool:
     encoded = urllib.parse.quote(query)
     api_url = (
         f"https://freesound.org/apiv2/search/"
-        f"?query={encoded}&filter=duration:[15%20TO%20300]"
-        f"&fields=id,name,duration,previews&page_size=15&token={FREESOUND_API_KEY}"
+        f"?query={encoded}&filter=duration:[20%20TO%20300]"
+        f"&fields=id,name,duration,previews,license&page_size=15&token={FREESOUND_API_KEY}"
     )
     try:
         req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
@@ -224,12 +228,17 @@ def fetch_freesound_bgm(save_path: str) -> bool:
         results = payload.get("results", [])
         random.shuffle(results)
         for item in results:
+            if float(item.get("duration", 0)) < 20:
+                continue
             previews = item.get("previews", {})
             mp3_url = previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3")
             if mp3_url:
                 download_file(mp3_url, save_path)
                 if os.path.exists(save_path) and os.path.getsize(save_path) > 10_000:
-                    print(f"Freesound BGM 다운로드 완료 ({query}): {item.get('name')}")
+                    print(
+                        f"Freesound BGM 다운로드 완료 ({query}): "
+                        f"{item.get('name')} [{item.get('license', 'unknown')}]"
+                    )
                     return True
     except Exception as e:
         print(f"Freesound BGM 검색/다운로드 실패 ({query}):", e)
@@ -449,21 +458,4 @@ async def main():
             "mediaFile": media_file,
             "durationInFrames": duration_frames,
             "cues": cues,
-            "statLabel": infer_stat_label(text),
-        })
-
-    total_frames = sum(s["durationInFrames"] for s in scenes)
-    total_duration_sec = max(total_frames / FPS, 1.0)
-    prepare_auto_bgm(total_duration_sec, output_path="public/bgm.mp3", volume=BGM_VOLUME)
-    mix_scene_transition_sfx(scenes, output_sfx_track="public/sfx_track.mp3")
-
-    props = {
-        "topTitle": normalize_text(data.get("top_title", "오늘의 핵심 정보")),
-        "scenes": scenes,
-    }
-    with open("public/props.json", "w", encoding="utf-8") as f:
-        json.dump(props, f, ensure_ascii=False, indent=2)
-    print("에셋 생성 완료:", len(scenes), "개 장면")
-
-
-asyncio.run(main())
+            "statLabel": infer_
