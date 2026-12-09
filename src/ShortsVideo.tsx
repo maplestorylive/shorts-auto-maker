@@ -293,7 +293,6 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000" }}>
-      <Html5Audio src={staticFile("bgm.mp3")} volume={0.12} loop />
 
       <Series>
         {scenes.map((scene, index) => (
