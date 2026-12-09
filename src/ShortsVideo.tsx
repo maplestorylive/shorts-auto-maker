@@ -2,6 +2,7 @@ import React from "react";
 import {
   AbsoluteFill,
   Audio,
+  Html5Audio,
   Img,
   OffthreadVideo,
   Series,
@@ -292,7 +293,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000" }}>
-      <Audio src={staticFile("bgm.mp3")} volume={0.12} loop />
+      <Html5Audio src={staticFile("bgm.mp3")} volume={0.12} loop />
 
       <Series>
         {scenes.map((scene, index) => (
