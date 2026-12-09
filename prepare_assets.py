@@ -55,6 +55,15 @@ TERM_REPLACEMENTS = {
     r"돼지콘": "돼지코",
 }
 
+TTS_PRONUNCIATION_MAP = {
+    r"\bCRA\b": "씨알에이",
+    r"\bTFSA\b": "티에프에스에이",
+    r"\bFHSA\b": "에프에이치에스에이",
+    r"\bRRSP\b": "알알에스피",
+    r"\beSIM\b": "이심",
+    r"\bBRITA\b": "브리타",
+}
+
 FALLBACK_QUERIES = [
     "canada city winter street",
     "cozy home living room indoor",
@@ -69,6 +78,13 @@ def normalize_text(text: str) -> str:
     for pattern, repl in TERM_REPLACEMENTS.items():
         cleaned = re.sub(pattern, repl, cleaned, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", cleaned)
+
+
+def build_tts_text(display_text: str) -> str:
+    spoken = display_text
+    for pattern, repl in TTS_PRONUNCIATION_MAP.items():
+        spoken = re.sub(pattern, repl, spoken, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", spoken).strip()
 
 
 def infer_stat_label(text: str) -> str | None:
@@ -269,6 +285,76 @@ def prepare_auto_bgm(total_duration_sec: float, output_path: str = "public/bgm.m
     print(f"BGM 준비 완료 (volume={volume}, duration={total_duration_sec:.2f}s) -> {output_path}")
 
 
+def generate_pop_sfx(sfx_path: str = "/tmp/sfx_pop.wav"):
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=520:duration=0.06",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=780:duration=0.06",
+        "-filter_complex",
+        "[0:a]afade=t=in:st=0:d=0.01,afade=t=out:st=0.03:d=0.03,volume=0.14[a0];"
+        "[1:a]afade=t=in:st=0:d=0.01,afade=t=out:st=0.03:d=0.03,volume=0.14[a1];"
+        "[a0][a1]concat=n=2:v=0:a=1[out]",
+        "-map",
+        "[out]",
+        sfx_path,
+    ]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    return sfx_path
+
+
+def mix_scene_transition_sfx(scenes: list[dict], output_sfx_track: str = "public/sfx_track.mp3") -> bool:
+    if len(scenes) < 2:
+        return False
+    pop_path = generate_pop_sfx()
+    total_sec = sum(s["durationInFrames"] for s in scenes) / FPS
+
+    delays_ms = []
+    acc_ms = 0
+    for idx, s in enumerate(scenes):
+        if idx > 0:
+            delays_ms.append(max(0, acc_ms))
+        acc_ms += int(round((s["durationInFrames"] / FPS) * 1000))
+
+    filter_parts = [f"aevalsrc=0:d={total_sec:.3f}[base]"]
+    mix_inputs = ["[base]"]
+    for i, delay in enumerate(delays_ms):
+        label = f"sfx{i}"
+        filter_parts.append(
+            f"amovie={pop_path},adelay={delay}|{delay},volume=0.65[{label}]"
+        )
+        mix_inputs.append(f"[{label}]")
+
+    filter_parts.append(
+        f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:normalize=0[aout]"
+    )
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-filter_complex",
+        ";".join(filter_parts),
+        "-map",
+        "[aout]",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        "-b:a",
+        "192k",
+        output_sfx_track,
+    ]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    print(f"장면 전환 SFX 트랙 생성 완료 ({len(delays_ms)}개 전환) -> {output_sfx_track}")
+    return os.path.exists(output_sfx_track)
+
+
 def build_fallback_cues(text: str, duration_frames: int):
     chunks = [c.strip() for c in re.split(r"(?<=[.!?,])\s+", text) if c.strip()]
     if not chunks:
@@ -346,12 +432,13 @@ async def main():
     for i in range(1, 6):
         raw_text = script.get(f"narration{i}", "").strip()
         text = normalize_text(raw_text)
+        spoken_text = build_tts_text(text)
         prompt = script.get(f"prompt{i}", "").strip()
         if not text:
             continue
 
         audio_path = f"public/audio_{i}.mp3"
-        duration_sec, duration_frames, cues = await generate_audio_and_cues(text, audio_path)
+        duration_sec, duration_frames, cues = await generate_audio_and_cues(spoken_text, audio_path)
 
         media_type, media_file = fetch_media(prompt, i, duration_sec)
 
@@ -368,6 +455,7 @@ async def main():
     total_frames = sum(s["durationInFrames"] for s in scenes)
     total_duration_sec = max(total_frames / FPS, 1.0)
     prepare_auto_bgm(total_duration_sec, output_path="public/bgm.mp3", volume=BGM_VOLUME)
+    mix_scene_transition_sfx(scenes, output_sfx_track="public/sfx_track.mp3")
 
     props = {
         "topTitle": normalize_text(data.get("top_title", "오늘의 핵심 정보")),
