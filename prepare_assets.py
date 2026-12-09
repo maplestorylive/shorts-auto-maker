@@ -22,9 +22,9 @@ else:
         "narration3": "무주택자라면 FHSA 계좌를 올해 꼭 열어 두세요.",
         "prompt3": "modern suburban house front",
         "narration4": "지금 CRA My Account에서 내 한도를 조회하세요.",
-        "prompt4": "person typing laptop coffee",
+        "prompt4": "person typing laptop desk",
         "narration5": "더 많은 캐나다 정착 꿀팁은 프로필 링크를 확인해 주세요!",
-        "prompt5": "canada money wallet coin",
+        "prompt5": "canada maple leaf smartphone",
     }
 
 VOICE = "en-US-AvaMultilingualNeural"
@@ -57,13 +57,14 @@ def normalize_text(text: str) -> str:
 
 
 def infer_stat_label(text: str) -> str | None:
-    if "%" in text or "습도" in text:
-        return "실내 습도"
-    if "8,000" in text or "한도" in text:
+    text_without_dates = re.sub(r"\d{1,2}월\s*\d{1,2}일", "", text)
+    if re.search(r"\d+(?:\.\d+)?\s*%", text_without_dates):
+        return "핵심 수치"
+    if re.search(r"한도|8,000", text_without_dates):
         return "연간 한도"
-    if "110V" in text or "220V" in text or "볼트" in text:
+    if re.search(r"110V|220V|볼트", text_without_dates, flags=re.IGNORECASE):
         return "전압 기준"
-    if "$" in text or "달러" in text or "CAD" in text or "USD" in text:
+    if re.search(r"\$\s*\d|\d+\s*(?:달러|원|CAD|USD|KRW)", text_without_dates, flags=re.IGNORECASE):
         return "핵심 금액"
     return None
 
@@ -89,6 +90,12 @@ def download_file(url: str, save_path: str):
         out.write(resp.read())
 
 
+def is_irrelevant_media(url: str, tags: str) -> bool:
+    combined = f"{url} {tags}".lower()
+    blocked_terms = ["euro", "banknote", "coins", "casino", "gambling"]
+    return any(term in combined for term in blocked_terms)
+
+
 def search_pixabay_photo(query: str) -> str | None:
     if not PIXABAY_API_KEY:
         return None
@@ -104,7 +111,8 @@ def search_pixabay_photo(query: str) -> str | None:
             res_data = json.loads(resp.read().decode("utf-8"))
             for hit in res_data.get("hits", []):
                 candidate = hit.get("largeImageURL") or hit.get("webformatURL")
-                if candidate and candidate not in used_urls:
+                tags = hit.get("tags", "")
+                if candidate and candidate not in used_urls and not is_irrelevant_media(candidate, tags):
                     used_urls.add(candidate)
                     return candidate
     except Exception as e:
@@ -127,8 +135,10 @@ def search_pixabay_video(query: str, min_duration: float) -> str | None:
             for hit in res_data.get("hits", []):
                 if hit.get("duration", 0) < max(3, min_duration * 0.7):
                     continue
+                tags = hit.get("tags", "")
+                if is_irrelevant_media("", tags):
+                    continue
                 videos = hit.get("videos", {})
-                # 세로/정방형에 가까운 해상도 우선, 없으면 medium/small 선택
                 for key in ("medium", "small", "tiny"):
                     v = videos.get(key, {})
                     url = v.get("url")
@@ -146,7 +156,6 @@ def fetch_media(query: str, index: int, min_duration: float):
     clean_query = " ".join(re.sub(r"[^\w\s]", " ", query).split()[:4]).strip()
     queries_to_try = [q for q in [clean_query, FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]] if q]
 
-    # 1순위: 세로형 고화질 사진 (9:16 쇼츠 구도에서 화면 잘림이 적음)
     for q in queries_to_try:
         img_url = search_pixabay_photo(q)
         if img_url:
@@ -154,7 +163,6 @@ def fetch_media(query: str, index: int, min_duration: float):
             download_file(img_url, save_path)
             return "image", f"media_{index}.jpg"
 
-    # 2순위: Pixabay 영상
     for q in queries_to_try:
         vid_url = search_pixabay_video(q, min_duration)
         if vid_url:
@@ -162,7 +170,6 @@ def fetch_media(query: str, index: int, min_duration: float):
             download_file(vid_url, save_path)
             return "video", f"media_{index}.mp4"
 
-    # 3순위: 최후 폴백
     fallback_url = f"https://picsum.photos/1080/1920?random={index}"
     save_path = f"public/media_{index}.jpg"
     download_file(fallback_url, save_path)
@@ -218,7 +225,6 @@ async def generate_audio_and_cues(text: str, audio_path: str):
         joined = " ".join(buf_words)
         ends_punct = bool(re.search(r"[.!?]$", w["text"]))
 
-        # 한 자막 덩어리를 16~20자 내외로 짧게 끊어 화면 답답함을 줄임
         if ends_punct or len(joined) >= 18:
             cues.append({
                 "text": joined,
