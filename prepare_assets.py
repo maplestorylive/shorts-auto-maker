@@ -13,22 +13,23 @@ if raw_payload and raw_payload not in ("null", "{}"):
     data = json.loads(raw_payload)
 else:
     data = {
-        "top_title": "캐나다 카페 주문 영어",
-        "narration1": "캐나다 카페에서 아메리카노 달라고 할 때 이렇게 말하세요.",
-        "prompt1": "coffee shop barista",
-        "narration2": "Give me 대신 Can I get을 쓰면 훨씬 자연스럽습니다.",
-        "prompt2": "iced coffee",
-        "narration3": "따뜻한 건 hot, 차가운 건 iced를 음료 앞에 붙이세요.",
-        "prompt3": "coffee cup cafe",
-        "narration4": "마지막에 please 한 마디만 붙여도 인상이 확 달라집니다.",
-        "prompt4": "cafe smiling",
-        "narration5": "오늘 카페 가시면 Can I get으로 바로 주문해 보세요!",
-        "prompt5": "city street coffee"
+        "top_title": "캐나다 연말 절세 팁",
+        "narration1": "12월 31일 지나면 8,000달러 한도가 증발합니다.",
+        "prompt1": "toronto skyline",
+        "narration2": "TFSA 새 한도는 1월 1일부터 넣어야 벌금이 없어요.",
+        "prompt2": "calculator finance desk",
+        "narration3": "무주택자라면 FHSA 계좌를 올해 꼭 열어 두세요.",
+        "prompt3": "modern house exterior",
+        "narration4": "지금 CRA My Account에서 내 한도를 조회하세요.",
+        "prompt4": "laptop office work",
+        "narration5": "더 많은 캐나다 정착 꿀팁은 프로필 링크를 확인해 주세요!",
+        "prompt5": "canadian dollar"
     }
 
 VOICE = "en-US-AvaMultilingualNeural"
 FPS = 30
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
+used_urls = set()
 
 def get_duration(file_path):
     cmd = [
@@ -39,10 +40,13 @@ def get_duration(file_path):
     return float(result.stdout.strip())
 
 def fetch_pixabay_image(query, save_path, index):
-    # Pixabay는 2~3단어 짧은 키워드일 때 검색 성공률이 높음
     short_query = " ".join(query.replace(",", " ").split()[:3])
     encoded = urllib.parse.quote(short_query)
-    url = f"https://pixabay.com/api/?key={PIXABAY_API_KEY}&q={encoded}&image_type=photo&orientation=vertical&per_page=3"
+    url = (
+        f"https://pixabay.com/api/?key={PIXABAY_API_KEY}"
+        f"&q={encoded}&image_type=photo&orientation=vertical"
+        f"&order=popular&safesearch=true&per_page=10"
+    )
 
     img_url = None
     if PIXABAY_API_KEY:
@@ -50,8 +54,12 @@ def fetch_pixabay_image(query, save_path, index):
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=30) as resp:
                 res_data = json.loads(resp.read().decode("utf-8"))
-                if res_data.get("hits"):
-                    img_url = res_data["hits"][0]["largeImageURL"]
+                for hit in res_data.get("hits", []):
+                    candidate = hit.get("largeImageURL")
+                    if candidate and candidate not in used_urls:
+                        img_url = candidate
+                        used_urls.add(candidate)
+                        break
         except Exception as e:
             print(f"Pixabay 검색 실패 ({short_query}):", e)
 
@@ -67,15 +75,15 @@ async def main():
     script = data.get("script", data)
     for i in range(1, 6):
         text = script.get(f"narration{i}", "").strip()
-        prompt = script.get(f"prompt{i}", "modern city").strip()
+        prompt = script.get(f"prompt{i}", "toronto skyline").strip()
         if not text:
             continue
 
         audio_path = f"public/audio_{i}.mp3"
-        communicate = edge_tts.Communicate(text, VOICE, rate="+5%")
+        communicate = edge_tts.Communicate(text, VOICE, rate="+12%")
         await communicate.save(audio_path)
 
-        duration_sec = get_duration(audio_path) + 0.3
+        duration_sec = get_duration(audio_path) + 0.15
         duration_frames = int(duration_sec * FPS)
 
         img_path = f"public/img_{i}.jpg"
