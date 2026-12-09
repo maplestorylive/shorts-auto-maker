@@ -28,7 +28,7 @@ export type SceneItem = {
   mediaFile: string;
   durationInFrames: number;
   cues?: SubtitleCue[];
-  statLabel?: string;
+  statLabel?: string | null;
 };
 
 export type ShortsProps = {
@@ -37,10 +37,13 @@ export type ShortsProps = {
 };
 
 const HIGHLIGHT_REGEX =
-  /([A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|CAD|USD|KRW)?)/g;
+  /([A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
 
+// 날짜(월/일)를 제외한 핵심 금액·한도·비율·전압 수치 우선 매칭
 const STAT_MATCH_REGEX =
-  /(\$?)(\d+(?:[.,]\d+)?)(%|달러|원|년|월|일|개월|배|CAD|USD|KRW)/;
+  /(\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%|\d+\s*V)/i;
+
+const DATE_ONLY_REGEX = /^\d{1,2}월\s*\d{1,2}일$/;
 
 const renderHighlightedText = (text: string) => {
   const parts = text.split(HIGHLIGHT_REGEX);
@@ -58,17 +61,22 @@ const renderHighlightedText = (text: string) => {
 };
 
 const AnimatedStatBadge: React.FC<{
-  rawMatch: RegExpMatchArray;
-  label?: string;
-}> = ({ rawMatch, label }) => {
+  rawText: string;
+  label?: string | null;
+}> = ({ rawText, label }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const prefix = rawMatch[1] || "";
-  const targetNum = parseFloat(rawMatch[2].replace(/,/g, ""));
-  const suffix = rawMatch[3] || "";
-  const hasDecimal = rawMatch[2].includes(".");
-  const decimals = hasDecimal ? rawMatch[2].split(".")[1].length : 0;
+  const numMatch = rawText.match(/(\d+(?:[.,]\d+)?)/);
+  if (!numMatch) return null;
+
+  const targetNum = parseFloat(numMatch[1].replace(/,/g, ""));
+  const hasDecimal = numMatch[1].includes(".");
+  const decimals = hasDecimal ? numMatch[1].split(".")[1].length : 0;
+
+  const numStartIdx = rawText.indexOf(numMatch[1]);
+  const prefix = rawText.slice(0, numStartIdx);
+  const suffix = rawText.slice(numStartIdx + numMatch[1].length);
 
   // 등장 애니메이션 (0~18프레임)
   const enterSpring = spring({
@@ -113,7 +121,7 @@ const AnimatedStatBadge: React.FC<{
         <div
           style={{
             fontFamily,
-            backgroundColor: "rgba(0, 0, 0, 0.75)",
+            backgroundColor: "rgba(0, 0, 0, 0.78)",
             color: "#FFFFFF",
             fontSize: 28,
             fontWeight: 700,
@@ -128,12 +136,12 @@ const AnimatedStatBadge: React.FC<{
       <div
         style={{
           fontFamily,
-          backgroundColor: "rgba(17, 17, 17, 0.84)",
+          backgroundColor: "rgba(17, 17, 17, 0.86)",
           border: "3px solid #F4D03F",
           borderRadius: 24,
           padding: "16px 42px",
           color: "#F4D03F",
-          fontSize: 76,
+          fontSize: 74,
           fontWeight: 900,
           lineHeight: 1.05,
           letterSpacing: "-1px",
@@ -198,8 +206,13 @@ const SceneView: React.FC<{
   const textOpacity = interpolate(pop, [0, 1], [0.25, 1]);
   const textY = interpolate(pop, [0, 1], [16, 0]);
 
-  const statMatch = scene.text.match(STAT_MATCH_REGEX);
-  const subtitleTop = statMatch ? 890 : 820;
+  const rawStatMatch = scene.text.match(STAT_MATCH_REGEX);
+  const validStatText =
+    rawStatMatch && !DATE_ONLY_REGEX.test(rawStatMatch[0].trim())
+      ? rawStatMatch[0].trim()
+      : null;
+
+  const subtitleTop = isLastScene ? 760 : validStatText ? 890 : 820;
 
   const ctaPop = spring({
     frame: Math.max(0, frame - 8),
@@ -255,8 +268,8 @@ const SceneView: React.FC<{
       </div>
 
       {/* 핵심 수치 카운트업 배지 */}
-      {statMatch && (
-        <AnimatedStatBadge rawMatch={statMatch} label={scene.statLabel} />
+      {!isLastScene && validStatText && (
+        <AnimatedStatBadge rawText={validStatText} label={scene.statLabel} />
       )}
 
       {/* 중앙 칼싱크 자막 */}
