@@ -62,7 +62,7 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
 
   return (
     <AbsoluteFill>
-      <Audio src={staticFile(scene.audioFile)} />
+      < src={staticFile(scene.File)} />
 
       {/* 전체 화면 배경 이미지 */}
       <div
@@ -129,9 +129,8 @@ const SceneView: React.FC<{ scene: SceneItem; index: number }> = ({
 
 export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
   return (
-    <AbsoluteFill style={{ backgroundColor: "#000000" }}>
-      {/* 배경음악: public/bgm.mp3 업로드 후 아래 주석(//)을 해제하세요 */}
-      {/* <Audio src={staticFile("bgm.mp3")} volume={0.12} loop /> */}
+    <AbsoluteFill style={{ backgroundColor: "#000000" }}>      
+      <Audio src={staticFile("bgm.mp3")} volume={0.12} loop />
 
       <Series>
         {scenes.map((scene, index) => (
