@@ -38,6 +38,8 @@ jobs:
         env:
           PAYLOAD_JSON: ${{ toJson(github.event.client_payload) }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+          BGM_URLS: ${{ secrets.BGM_URLS }}
         run: python prepare_assets.py
 
       - name: Render Video with Remotion
@@ -48,11 +50,11 @@ jobs:
         run: |
           if ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 out/video.mp4 | grep -q .; then
             ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
-              -filter_complex "[1:a]volume=0.12[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+              -filter_complex "[1:a]volume=0.075[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
               -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_bgm.mp4
           else
             ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
-              -filter_complex "[1:a]volume=0.12[aout]" \
+              -filter_complex "[1:a]volume=0.075[aout]" \
               -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_bgm.mp4
           fi
           mv out/video_with_bgm.mp4 out/video.mp4
