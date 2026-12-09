@@ -1,4 +1,4 @@
-name: Render Shorts Video
+Name: Render Shorts Video
 
 on:
   workflow_dispatch:
@@ -42,6 +42,20 @@ jobs:
 
       - name: Render Video with Remotion
         run: npx remotion render src/index.ts ShortsVideo out/video.mp4 --props=./public/props.json
+
+      - name: Mix BGM with ffmpeg
+        if: hashFiles('public/bgm.mp3') != ''
+        run: |
+          if ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 out/video.mp4 | grep -q .; then
+            ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
+              -filter_complex "[1:a]volume=0.12[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+              -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_bgm.mp4
+          else
+            ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
+              -filter_complex "[1:a]volume=0.12[aout]" \
+              -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_bgm.mp4
+          fi
+          mv out/video_with_bgm.mp4 out/video.mp4
 
       - name: Publish Video & Notify Make.com
         env:
