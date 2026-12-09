@@ -39,7 +39,6 @@ export type ShortsProps = {
 const HIGHLIGHT_REGEX =
   /([A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
 
-// 날짜(월/일)를 제외한 핵심 금액·한도·비율·전압 수치 우선 매칭
 const STAT_MATCH_REGEX =
   /(\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%|\d+\s*V)/i;
 
@@ -78,14 +77,12 @@ const AnimatedStatBadge: React.FC<{
   const prefix = rawText.slice(0, numStartIdx);
   const suffix = rawText.slice(numStartIdx + numMatch[1].length);
 
-  // 등장 애니메이션 (0~18프레임)
   const enterSpring = spring({
     frame: Math.max(0, frame - 3),
     fps,
     config: { damping: 13, stiffness: 200, mass: 0.65 },
   });
 
-  // 0 -> 목표 수치 카운트업 (4~26프레임)
   const countProgress = interpolate(frame, [4, 26], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -96,7 +93,6 @@ const AnimatedStatBadge: React.FC<{
     ? currentVal.toFixed(decimals)
     : Math.round(currentVal).toLocaleString();
 
-  // 등장 이후 미세한 리듬 펄스
   const pulse = 1 + Math.sin(frame * 0.18) * 0.025;
   const scale = interpolate(enterSpring, [0, 1], [0.72, 1]) * pulse;
   const translateY = interpolate(enterSpring, [0, 1], [36, 0]);
@@ -168,7 +164,6 @@ const SceneView: React.FC<{
     extrapolateRight: "clamp",
   });
 
-  // 정적 이미지를 지루하지 않게 움직이는 줌/패닝 모션
   const zoomScale =
     scene.mediaType === "image"
       ? index % 2 === 0
@@ -256,7 +251,6 @@ const SceneView: React.FC<{
           />
         )}
 
-        {/* 상단 제목 및 중앙/하단 자막 가독성 강화 오버레이 */}
         <div
           style={{
             position: "absolute",
@@ -267,12 +261,10 @@ const SceneView: React.FC<{
         />
       </div>
 
-      {/* 핵심 수치 카운트업 배지 */}
       {!isLastScene && validStatText && (
         <AnimatedStatBadge rawText={validStatText} label={scene.statLabel} />
       )}
 
-      {/* 중앙 칼싱크 자막 */}
       <div
         style={{
           position: "absolute",
@@ -306,7 +298,6 @@ const SceneView: React.FC<{
         </div>
       </div>
 
-      {/* 마지막 장면 CTA */}
       {isLastScene && (
         <div
           style={{
@@ -376,7 +367,6 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
         ))}
       </Series>
 
-      {/* 상단 고정 제목 + 단계 배지 */}
       <div
         style={{
           position: "absolute",
@@ -426,7 +416,6 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
         </div>
       </div>
 
-      {/* 하단 진행 바 */}
       <div
         style={{
           position: "absolute",
