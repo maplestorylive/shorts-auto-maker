@@ -45,19 +45,48 @@ jobs:
       - name: Render Video with Remotion
         run: npx remotion render src/index.ts ShortsVideo out/video.mp4 --props=./public/props.json
 
-      - name: Mix BGM with ffmpeg
-        if: hashFiles('public/bgm.mp3') != ''
+      - name: Mix BGM & SFX with ffmpeg
+        if: hashFiles('public/bgm.mp3') != '' || hashFiles('public/sfx_track.mp3') != ''
         run: |
+          HAS_VIDEO_AUDIO=0
           if ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 out/video.mp4 | grep -q .; then
-            ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
-              -filter_complex "[1:a]volume=0.09[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
-              -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_bgm.mp4
-          else
-            ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
-              -filter_complex "[1:a]volume=0.09[aout]" \
-              -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_bgm.mp4
+            HAS_VIDEO_AUDIO=1
           fi
-          mv out/video_with_bgm.mp4 out/video.mp4
+
+          if [ -f public/bgm.mp3 ] && [ -f public/sfx_track.mp3 ]; then
+            if [ "$HAS_VIDEO_AUDIO" -eq 1 ]; then
+              ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 -i public/sfx_track.mp3 \
+                -filter_complex "[1:a]volume=0.09[bgm];[2:a]volume=1.0[sfx];[0:a][bgm][sfx]amix=inputs=3:duration=first:dropout_transition=2[aout]" \
+                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_audio.mp4
+            else
+              ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 -i public/sfx_track.mp3 \
+                -filter_complex "[1:a]volume=0.09[bgm];[2:a]volume=1.0[sfx];[bgm][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_audio.mp4
+            fi
+            mv out/video_with_audio.mp4 out/video.mp4
+          elif [ -f public/bgm.mp3 ]; then
+            if [ "$HAS_VIDEO_AUDIO" -eq 1 ]; then
+              ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
+                -filter_complex "[1:a]volume=0.09[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_audio.mp4
+            else
+              ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
+                -filter_complex "[1:a]volume=0.09[aout]" \
+                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_audio.mp4
+            fi
+            mv out/video_with_audio.mp4 out/video.mp4
+          elif [ -f public/sfx_track.mp3 ]; then
+            if [ "$HAS_VIDEO_AUDIO" -eq 1 ]; then
+              ffmpeg -y -i out/video.mp4 -i public/sfx_track.mp3 \
+                -filter_complex "[1:a]volume=1.0[sfx];[0:a][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_audio.mp4
+            else
+              ffmpeg -y -i out/video.mp4 -i public/sfx_track.mp3 \
+                -filter_complex "[1:a]volume=1.0[aout]" \
+                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_audio.mp4
+            fi
+            mv out/video_with_audio.mp4 out/video.mp4
+          fi
 
       - name: Publish Video & Notify Make.com
         env:
