@@ -1,7 +1,9 @@
 import asyncio
 import json
 import os
+import random
 import re
+import shutil
 import subprocess
 import urllib.parse
 import urllib.request
@@ -30,6 +32,19 @@ else:
 VOICE = "en-US-AvaMultilingualNeural"
 FPS = 30
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
+FREESOUND_API_KEY = os.environ.get("FREESOUND_API_KEY", "").strip()
+CUSTOM_BGM_URLS = [
+    u.strip()
+    for u in os.environ.get("BGM_URLS", "").split(",")
+    if u.strip()
+]
+BGM_QUERIES = [
+    "lofi chill beat",
+    "calm acoustic background",
+    "soft ambient synth",
+]
+BGM_VOLUME = 0.075
+
 used_urls = set()
 
 TERM_REPLACEMENTS = {
@@ -176,6 +191,84 @@ def fetch_media(query: str, index: int, min_duration: float):
     return "image", f"media_{index}.jpg"
 
 
+def fetch_freesound_bgm(save_path: str) -> bool:
+    if not FREESOUND_API_KEY:
+        return False
+    query = random.choice(BGM_QUERIES)
+    encoded = urllib.parse.quote(query)
+    api_url = (
+        f"https://freesound.org/apiv2/search/"
+        f"?query={encoded}&filter=duration:[15%20TO%20300]"
+        f"&fields=id,name,duration,previews&page_size=15&token={FREESOUND_API_KEY}"
+    )
+    try:
+        req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        results = payload.get("results", [])
+        random.shuffle(results)
+        for item in results:
+            previews = item.get("previews", {})
+            mp3_url = previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3")
+            if mp3_url:
+                download_file(mp3_url, save_path)
+                if os.path.exists(save_path) and os.path.getsize(save_path) > 10_000:
+                    print(f"Freesound BGM 다운로드 완료 ({query}): {item.get('name')}")
+                    return True
+    except Exception as e:
+        print(f"Freesound BGM 검색/다운로드 실패 ({query}):", e)
+    return False
+
+
+def fetch_url_bgm(save_path: str) -> bool:
+    urls = CUSTOM_BGM_URLS[:]
+    random.shuffle(urls)
+    for url in urls:
+        try:
+            download_file(url, save_path)
+            if os.path.exists(save_path) and os.path.getsize(save_path) > 10_000:
+                print("커스텀 URL BGM 다운로드 완료:", url)
+                return True
+        except Exception as e:
+            print("커스텀 URL BGM 다운로드 실패:", url, e)
+    return False
+
+
+def prepare_auto_bgm(total_duration_sec: float, output_path: str = "public/bgm.mp3", volume: float = BGM_VOLUME):
+    raw_bgm_path = "/tmp/raw_bgm.mp3"
+    downloaded = fetch_freesound_bgm(raw_bgm_path) or fetch_url_bgm(raw_bgm_path)
+
+    source_input = raw_bgm_path if downloaded else (output_path if os.path.exists(output_path) else None)
+    if not source_input:
+        print("사용 가능한 BGM 소스가 없어 BGM 준비를 건너뜁니다.")
+        return
+
+    mixed_tmp = "/tmp/mixed_bgm.mp3"
+    fade_out_start = max(0.0, total_duration_sec - 1.0)
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-stream_loop",
+        "-1",
+        "-i",
+        source_input,
+        "-t",
+        f"{total_duration_sec:.2f}",
+        "-af",
+        f"volume={volume},afade=t=in:st=0:d=0.5,afade=t=out:st={fade_out_start:.2f}:d=1.0",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        "-b:a",
+        "192k",
+        mixed_tmp,
+    ]
+    subprocess.run(cmd, check=True)
+    shutil.move(mixed_tmp, output_path)
+    print(f"BGM 준비 완료 (volume={volume}, duration={total_duration_sec:.2f}s) -> {output_path}")
+
+
 def build_fallback_cues(text: str, duration_frames: int):
     chunks = [c.strip() for c in re.split(r"(?<=[.!?,])\s+", text) if c.strip()]
     if not chunks:
@@ -271,6 +364,10 @@ async def main():
             "cues": cues,
             "statLabel": infer_stat_label(text),
         })
+
+    total_frames = sum(s["durationInFrames"] for s in scenes)
+    total_duration_sec = max(total_frames / FPS, 1.0)
+    prepare_auto_bgm(total_duration_sec, output_path="public/bgm.mp3", volume=BGM_VOLUME)
 
     props = {
         "topTitle": normalize_text(data.get("top_title", "오늘의 핵심 정보")),
