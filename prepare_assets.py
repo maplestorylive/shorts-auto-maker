@@ -189,7 +189,6 @@ def fetch_media(query: str, index: int, min_duration: float):
     clean_query = " ".join(re.sub(r"[^\w\s]", " ", query).split()[:4]).strip()
     queries_to_try = [q for q in [clean_query, FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]] if q]
 
-    # 1순위: 살아 움직이는 영상 클립 우선 탐색
     for q in queries_to_try:
         vid_url = search_pixabay_video(q, min_duration)
         if vid_url:
@@ -197,7 +196,6 @@ def fetch_media(query: str, index: int, min_duration: float):
             download_file(vid_url, save_path)
             return "video", f"media_{index}.mp4"
 
-    # 2순위: 영상이 없을 때 세로 사진 탐색
     for q in queries_to_try:
         img_url = search_pixabay_photo(q)
         if img_url:
@@ -413,7 +411,7 @@ async def generate_audio_and_cues(text: str, audio_path: str):
         joined = " ".join(buf_words)
         ends_punct = bool(re.search(r"[.!?]$", w["text"]))
 
-        if ends_punct or len(joined) >= 18:
+        if ends_punct or len(joined) >= 15:
             cues.append({
                 "text": joined,
                 "startFrame": int(buf_start * FPS),
@@ -458,4 +456,21 @@ async def main():
             "mediaFile": media_file,
             "durationInFrames": duration_frames,
             "cues": cues,
-            "statLabel": infer_
+            "statLabel": infer_stat_label(text),
+        })
+
+    total_frames = sum(s["durationInFrames"] for s in scenes)
+    total_duration_sec = max(total_frames / FPS, 1.0)
+    prepare_auto_bgm(total_duration_sec, output_path="public/bgm.mp3", volume=BGM_VOLUME)
+    mix_scene_transition_sfx(scenes, output_sfx_track="public/sfx_track.mp3")
+
+    props = {
+        "topTitle": normalize_text(data.get("top_title", "오늘의 핵심 정보")),
+        "scenes": scenes,
+    }
+    with open("public/props.json", "w", encoding="utf-8") as f:
+        json.dump(props, f, ensure_ascii=False, indent=2)
+    print("에셋 생성 완료:", len(scenes), "개 장면")
+
+
+asyncio.run(main())
