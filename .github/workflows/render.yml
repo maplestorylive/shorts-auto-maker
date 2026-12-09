@@ -95,6 +95,8 @@ jobs:
           TOP_TITLE: ${{ github.event.client_payload.top_title || '캐나다 정착 필수 팁' }}
           CAPTION: ${{ github.event.client_payload.caption || '' }}
           YT_DESCRIPTION: ${{ github.event.client_payload.yt_description || '' }}
+          THREADS_POST: ${{ github.event.client_payload.threads_post || '' }}
+          THREADS_REPLY: ${{ github.event.client_payload.threads_reply || '' }}
         run: |
           TAG="video-$(date +%Y%m%d-%H%M%S)"
           gh release create "$TAG" out/video.mp4 --title "$TAG" --notes "Auto-generated shorts"
@@ -104,5 +106,7 @@ jobs:
             --arg title "$TOP_TITLE" \
             --arg caption "$CAPTION" \
             --arg yt_desc "$YT_DESCRIPTION" \
-            '{video_url: $url, top_title: $title, caption: $caption, yt_description: $yt_desc}' | \
+            --arg t_post "$THREADS_POST" \
+            --arg t_reply "$THREADS_REPLY" \
+            '{video_url: $url, top_title: $title, caption: $caption, yt_description: $yt_desc, threads_post: $t_post, threads_reply: $t_reply}' | \
             curl -X POST "$MAKE_WEBHOOK_URL" -H "Content-Type: application/json" -d @-
