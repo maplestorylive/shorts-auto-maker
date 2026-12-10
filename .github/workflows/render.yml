@@ -40,6 +40,7 @@ jobs:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
           BGM_URLS: ${{ secrets.BGM_URLS }}
+          AI_IMAGE_URL_TEMPLATE: ${{ secrets.AI_IMAGE_URL_TEMPLATE }}
         run: python prepare_assets.py
 
       - name: Render Video with Remotion
