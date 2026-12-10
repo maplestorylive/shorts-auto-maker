@@ -280,7 +280,6 @@ def fetch_media(query: str, index: int, min_duration: float):
     if fallback_query.lower() != primary_query.lower():
         queries_to_try.append(fallback_query)
 
-    # 1순위: Pixabay 영상 검색
     for q in queries_to_try:
         vid_url = search_pixabay_video(q, min_duration)
         if vid_url:
@@ -288,7 +287,6 @@ def fetch_media(query: str, index: int, min_duration: float):
             download_file(vid_url, save_path)
             return "video", f"media_{index}.mp4"
 
-    # 2순위: Pixabay 사진 검색
     for q in queries_to_try:
         img_url = search_pixabay_photo(q)
         if img_url:
@@ -296,7 +294,6 @@ def fetch_media(query: str, index: int, min_duration: float):
             download_file(img_url, save_path)
             return "image", f"media_{index}.jpg"
 
-    # 3순위: Pixabay에 적절한 소스 없을 때만 Cloudflare FLUX AI 이미지 폴백
     ai_img = generate_cloudflare_flux_image(primary_query, index)
     if ai_img:
         return "image", ai_img
@@ -453,4 +450,115 @@ def mix_scene_transition_sfx(scenes: list[dict], output_sfx_track: str = "public
         "2",
         "-b:a",
         "192k",
-        output_sfx_
+        output_sfx_track,
+    ]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    print(f"장면 전환 SFX 트랙 생성 완료 ({len(delays_ms)}개 전환) -> {output_sfx_track}")
+    return os.path.exists(output_sfx_track)
+
+
+def build_fallback_cues(text: str, duration_frames: int):
+    chunks = [c.strip() for c in re.split(r"(?<=[.!?,])\s+", text) if c.strip()]
+    if not chunks:
+        chunks = [text]
+    total_chars = sum(len(c) for c in chunks) or 1
+    cues = []
+    acc = 0
+    for idx, c in enumerate(chunks):
+        seg = int((len(c) / total_chars) * duration_frames)
+        end = duration_frames if idx == len(chunks) - 1 else min(duration_frames, acc + seg)
+        cues.append({"text": c, "startFrame": acc, "endFrame": max(acc + 1, end)})
+        acc = end
+    return cues
+
+
+async def generate_audio_and_cues(text: str, audio_path: str, tail_padding_sec: float = 0.15):
+    communicate = edge_tts.Communicate(text, VOICE, rate="+12%")
+    words = []
+
+    with open(audio_path, "wb") as f:
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                f.write(chunk["data"])
+            elif chunk["type"] == "WordBoundary":
+                start_sec = chunk["offset"] / 10_000_000
+                dur_sec = chunk["duration"] / 10_000_000
+                words.append({
+                    "text": chunk["text"],
+                    "start": start_sec,
+                    "end": start_sec + dur_sec,
+                })
+
+    duration_sec = get_duration(audio_path) + tail_padding_sec
+    duration_frames = max(int(duration_sec * FPS), 1)
+
+    if not words:
+        return duration_sec, duration_frames, build_fallback_cues(text, duration_frames)
+
+    cues = []
+    buf_words = []
+    buf_start = words[0]["start"]
+
+    for w in words:
+        if not buf_words:
+            buf_start = w["start"]
+        buf_words.append(w["text"])
+        joined = " ".join(buf_words)
+        ends_punct = bool(re.search(r"[.!?]$", w["text"]))
+
+        if ends_punct or len(joined) >= 10 or len(buf_words) >= 3:
+            cues.append({
+                "text": joined,
+                "startFrame": int(buf_start * FPS),
+                "endFrame": max(int(w["end"] * FPS), int(buf_start * FPS) + 1),
+            })
+            buf_words = []
+
+    if buf_words:
+        cues.append({
+            "text": " ".join(buf_words),
+            "startFrame": int(buf_start * FPS),
+            "endFrame": duration_frames,
+        })
+
+    for idx in range(len(cues) - 1):
+        cues[idx]["endFrame"] = max(cues[idx]["endFrame"], cues[idx + 1]["startFrame"])
+    cues[-1]["endFrame"] = duration_frames
+
+    return duration_sec, duration_frames, cues
+
+
+async def main():
+    scenes = []
+    script = data.get("script", data)
+    for i in range(1, 6):
+        raw_text = script.get(f"narration{i}", "").strip()
+        text = normalize_text(raw_text)
+        spoken_text = build_tts_text(text)
+        prompt = script.get(f"prompt{i}", "").strip()
+        if not text:
+            continue
+
+        tail_pad = 0.35 if i == 5 else 0.15
+        audio_path = f"public/audio_{i}.mp3"
+        duration_sec, duration_frames, cues = await generate_audio_and_cues(
+            spoken_text,
+            audio_path,
+            tail_padding_sec=tail_pad,
+        )
+
+        media_type, media_file = fetch_media(prompt, i, duration_sec)
+
+        scenes.append({
+            "text": text,
+            "audioFile": f"audio_{i}.mp3",
+            "mediaType": media_type,
+            "mediaFile": media_file,
+            "durationInFrames": duration_frames,
+            "cues": cues,
+            "statLabel": infer_stat_label(text),
+        })
+
+    total_frames = sum(s["durationInFrames"] for s in scenes)
+    total_duration_sec = max(total_frames / FPS, 1.0)
+    prepare_auto_bgm(total_duration_sec,
