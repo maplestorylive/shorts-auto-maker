@@ -58,22 +58,22 @@ jobs:
           if [ -f public/bgm.mp3 ] && [ -f public/sfx_track.mp3 ]; then
             if [ "$HAS_VIDEO_AUDIO" -eq 1 ]; then
               ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 -i public/sfx_track.mp3 \
-                -filter_complex "[1:a]volume=0.09[bgm];[2:a]volume=1.0[sfx];[0:a][bgm][sfx]amix=inputs=3:duration=first:dropout_transition=2[aout]" \
+                -filter_complex "[1:a]volume=0.18[bgm];[2:a]volume=1.0[sfx];[0:a][bgm][sfx]amix=inputs=3:duration=first:dropout_transition=2[aout]" \
                 -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_audio.mp4
             else
               ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 -i public/sfx_track.mp3 \
-                -filter_complex "[1:a]volume=0.09[bgm];[2:a]volume=1.0[sfx];[bgm][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+                -filter_complex "[1:a]volume=0.18[bgm];[2:a]volume=1.0[sfx];[bgm][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
                 -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_audio.mp4
             fi
             mv out/video_with_audio.mp4 out/video.mp4
           elif [ -f public/bgm.mp3 ]; then
             if [ "$HAS_VIDEO_AUDIO" -eq 1 ]; then
               ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
-                -filter_complex "[1:a]volume=0.09[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+                -filter_complex "[1:a]volume=0.18[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
                 -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_audio.mp4
             else
               ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
-                -filter_complex "[1:a]volume=0.09[aout]" \
+                -filter_complex "[1:a]volume=0.18[aout]" \
                 -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_audio.mp4
             fi
             mv out/video_with_audio.mp4 out/video.mp4
