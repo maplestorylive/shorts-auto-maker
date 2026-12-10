@@ -97,14 +97,35 @@ BLOCKED_MEDIA_TERMS = [
     "banknote",
     "coins",
     "qr",
+    "wave",
+    "waves",
+    "ocean",
+    "sea",
+    "forest",
+    "mountain",
+    "rock",
+    "rocks",
+    "valley",
+    "leaf",
+    "leaves",
+    "tree",
+    "trees",
+    "owl",
+    "bird",
+    "wildlife",
+    "animal",
+    "abstract",
+    "neon",
+    "particles",
+    "glow",
 ]
 
 FALLBACK_QUERIES = [
-    "toronto city buildings skyline",
-    "passport document desk table",
-    "laptop office work desk",
-    "airport terminal building hall",
-    "modern house exterior street",
+    "smartphone screen hand",
+    "grocery shopping cart",
+    "credit card payment",
+    "laptop keyboard desk",
+    "city street buildings",
 ]
 
 
@@ -150,10 +171,15 @@ def get_duration(file_path: str) -> float:
     return float(result.stdout.strip())
 
 
-def download_file(url: str, save_path: str):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp, open(save_path, "wb") as out:
-        out.write(resp.read())
+def download_file(url: str, save_path: str) -> bool:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp, open(save_path, "wb") as out:
+            out.write(resp.read())
+        return os.path.exists(save_path) and os.path.getsize(save_path) > 5_000
+    except Exception as e:
+        print(f"파일 다운로드 실패 ({url}):", e)
+        return False
 
 
 def is_irrelevant_media(url: str, tags: str) -> bool:
@@ -162,15 +188,16 @@ def is_irrelevant_media(url: str, tags: str) -> bool:
 
 
 def ensure_diverse_query(query: str, index: int) -> str:
-    clean_query = " ".join(re.sub(r"[^\w\s]", " ", query).split()[:4]).strip()
+    tokens = [t for t in re.sub(r"[^\w\s]", " ", query).lower().split() if t not in BLOCKED_MEDIA_TERMS]
+    clean_query = " ".join(tokens[:3]).strip()
     if not clean_query:
-        return FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
-    if clean_query.lower() not in used_queries:
-        used_queries.add(clean_query.lower())
+        clean_query = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
+    if clean_query not in used_queries:
+        used_queries.add(clean_query)
         return clean_query
-    fallback_tail = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)].split()[0]
-    diversified = f"{clean_query} {fallback_tail}".strip()
-    used_queries.add(diversified.lower())
+    fallback_word = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)].split()[0]
+    diversified = f"{clean_query} {fallback_word}".strip()
+    used_queries.add(diversified)
     return diversified
 
 
@@ -284,15 +311,15 @@ def fetch_media(query: str, index: int, min_duration: float):
         vid_url = search_pixabay_video(q, min_duration)
         if vid_url:
             save_path = f"public/media_{index}.mp4"
-            download_file(vid_url, save_path)
-            return "video", f"media_{index}.mp4"
+            if download_file(vid_url, save_path):
+                return "video", f"media_{index}.mp4"
 
     for q in queries_to_try:
         img_url = search_pixabay_photo(q)
         if img_url:
             save_path = f"public/media_{index}.jpg"
-            download_file(img_url, save_path)
-            return "image", f"media_{index}.jpg"
+            if download_file(img_url, save_path):
+                return "image", f"media_{index}.jpg"
 
     ai_img = generate_cloudflare_flux_image(primary_query, index)
     if ai_img:
@@ -325,14 +352,12 @@ def fetch_freesound_bgm(save_path: str) -> bool:
                 continue
             previews = item.get("previews", {})
             mp3_url = previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3")
-            if mp3_url:
-                download_file(mp3_url, save_path)
-                if os.path.exists(save_path) and os.path.getsize(save_path) > 10_000:
-                    print(
-                        f"Freesound BGM 다운로드 완료 ({query}): "
-                        f"{item.get('name')} [{item.get('license', 'unknown')}]"
-                    )
-                    return True
+            if mp3_url and download_file(mp3_url, save_path) and os.path.getsize(save_path) > 10_000:
+                print(
+                    f"Freesound BGM 다운로드 완료 ({query}): "
+                    f"{item.get('name')} [{item.get('license', 'unknown')}]"
+                )
+                return True
     except Exception as e:
         print(f"Freesound BGM 검색/다운로드 실패 ({query}):", e)
     return False
@@ -342,13 +367,9 @@ def fetch_url_bgm(save_path: str) -> bool:
     urls = CUSTOM_BGM_URLS[:]
     random.shuffle(urls)
     for url in urls:
-        try:
-            download_file(url, save_path)
-            if os.path.exists(save_path) and os.path.getsize(save_path) > 10_000:
-                print("커스텀 URL BGM 다운로드 완료:", url)
-                return True
-        except Exception as e:
-            print("커스텀 URL BGM 다운로드 실패:", url, e)
+        if download_file(url, save_path) and os.path.getsize(save_path) > 10_000:
+            print("커스텀 URL BGM 다운로드 완료:", url)
+            return True
     return False
 
 
