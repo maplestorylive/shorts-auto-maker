@@ -34,6 +34,7 @@ export type SceneItem = {
 export type ShortsProps = {
   topTitle: string;
   scenes: SceneItem[];
+  bgmFile?: string;
 };
 
 type UiOverlayMode =
@@ -56,6 +57,12 @@ const DATE_ONLY_REGEX = /^\d{1,2}월\s*\d{1,2}일$/;
 const ESSENTIAL_ITEM_REGEX =
   /(보조배터리|돼지코|멀티탭|정수기|브리타|가습기|스테인리스|송금|Wise|와이즈|유심|eSIM)/i;
 
+const AI_TECH_REGEX =
+  /(AI|Muse|무스|자동화|에이전트|브라우저|클라우드|토큰|모델|앱|설정)/i;
+
+const MONEY_TOPIC_REGEX =
+  /(은행|계좌|결제|구독|세금|환급|절세|물가|장보기|마트|환율|송금|카드|예산)/i;
+
 const SUBSCRIPTION_CANCEL_REGEX =
   /(안\s*쓰는\s*구독|구독\s*해지|해지해\s*줘|구독\s*취소|자동결제\s*해지)/i;
 
@@ -70,6 +77,23 @@ const ALLOW_ONCE_TOGGLE_REGEX =
 
 const UNCHECK_UI_REGEX =
   /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄세요)/i;
+
+const getTopicLabel = (title: string, allText: string): string => {
+  const combined = `${title} ${allText}`;
+  if (AI_TECH_REGEX.test(combined)) return "CANADA AI · TECH";
+  if (MONEY_TOPIC_REGEX.test(combined)) return "CANADA MONEY";
+  if (ESSENTIAL_ITEM_REGEX.test(combined)) return "CANADA LIFE";
+  return "CANADA BRIEFING";
+};
+
+const getStatePulse = (frame: number, triggerFrame: number): number => {
+  const delta = frame - triggerFrame;
+  if (delta < 0 || delta > 12) return 1;
+  return interpolate(delta, [0, 5, 12], [1, 1.055, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+};
 
 const detectUiOverlayMode = (cueText: string, sceneText: string): UiOverlayMode => {
   const hasBank = BANK_LINK_OFF_REGEX.test(cueText);
@@ -174,7 +198,8 @@ const renderSubtitleBlock = (text: string) => {
 const TogglePill: React.FC<{
   active: boolean;
   knobOffset: number;
-}> = ({ active, knobOffset }) => {
+  pulseScale?: number;
+}> = ({ active, knobOffset, pulseScale = 1 }) => {
   return (
     <div
       style={{
@@ -187,6 +212,7 @@ const TogglePill: React.FC<{
         display: "flex",
         alignItems: "center",
         flexShrink: 0,
+        transform: `scale(${pulseScale})`,
       }}
     >
       <div
@@ -222,6 +248,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
     });
     const easedCancel = 1 - Math.pow(1 - cancelProgress, 3);
     const isCanceled = easedCancel >= 0.55;
+    const cancelPulse = getStatePulse(frame, 24);
 
     return (
       <div
@@ -279,6 +306,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
                 fontSize: 20,
                 fontWeight: 800,
                 color: isCanceled ? "#86EFAC" : "#FDE047",
+                transform: `scale(${cancelPulse})`,
               }}
             >
               {isCanceled ? "해지 완료 (CANCELLED)" : "승인 후 해지 중..."}
@@ -321,6 +349,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
                 padding: "12px 22px",
                 borderRadius: 14,
                 flexShrink: 0,
+                transform: `scale(${cancelPulse})`,
               }}
             >
               {isCanceled ? "✓ 해지됨" : "해지 승인"}
@@ -346,9 +375,11 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
 
     const bankKnobX = (1 - easedBank) * 62;
     const bankActive = easedBank < 0.5;
+    const bankPulse = getStatePulse(frame, 22);
 
     const trainKnobX = (1 - easedTrain) * 62;
     const trainActive = easedTrain < 0.5;
+    const trainPulse = getStatePulse(frame, 36);
 
     return (
       <div
@@ -408,6 +439,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
                 fontSize: 19,
                 fontWeight: 700,
                 color: easedTrain >= 0.5 ? "#86EFAC" : "#FCA5A5",
+                transform: `scale(${trainPulse})`,
               }}
             >
               {easedTrain >= 0.5 ? "연동 차단 · 학습 OFF" : "설정 끄는 중..."}
@@ -433,7 +465,11 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
                 {easedBank >= 0.5 ? "차단 정책 보호를 위해 OFF" : "연동 해제 진행 중..."}
               </div>
             </div>
-            <TogglePill active={bankActive} knobOffset={bankKnobX} />
+            <TogglePill
+              active={bankActive}
+              knobOffset={bankKnobX}
+              pulseScale={bankPulse}
+            />
           </div>
 
           <div
@@ -455,7 +491,11 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
                 {easedTrain >= 0.5 ? "내 데이터 학습 차단 완료 (OFF)" : "학습 옵션 끄는 중..."}
               </div>
             </div>
-            <TogglePill active={trainActive} knobOffset={trainKnobX} />
+            <TogglePill
+              active={trainActive}
+              knobOffset={trainKnobX}
+              pulseScale={trainPulse}
+            />
           </div>
         </div>
       </div>
@@ -467,6 +507,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
     extrapolateRight: "clamp",
   });
   const easedAction = 1 - Math.pow(1 - actionProgress, 2.5);
+  const actionPulse = getStatePulse(frame, 21);
 
   const isUncheck = mode === "uncheck_training";
   const isPriceAlert = mode === "price_alert_toggle";
@@ -590,6 +631,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
               fontSize: 20,
               fontWeight: 700,
               color: statusColor,
+              transform: `scale(${actionPulse})`,
             }}
           >
             {statusLabel}
@@ -629,6 +671,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
                 alignItems: "center",
                 justifyContent: "center",
                 flexShrink: 0,
+                transform: `scale(${actionPulse})`,
               }}
             >
               <span
@@ -644,7 +687,11 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
               </span>
             </div>
           ) : (
-            <TogglePill active={isToggleActive} knobOffset={toggleKnobX} />
+            <TogglePill
+              active={isToggleActive}
+              knobOffset={toggleKnobX}
+              pulseScale={actionPulse}
+            />
           )}
         </div>
       </div>
@@ -813,13 +860,13 @@ const SceneView: React.FC<{
       : null;
 
   const subtitleTop = isLastScene
-    ? 830
+    ? 855
     : uiMode === "security_privacy_bundle"
-    ? 960
+    ? 995
     : uiMode !== "none"
-    ? 910
+    ? 920
     : validStatText
-    ? 910
+    ? 915
     : 940;
 
   const ctaPop = spring({
@@ -832,11 +879,15 @@ const SceneView: React.FC<{
   const isEssentialTopic = ESSENTIAL_ITEM_REGEX.test(allScenesText);
   const lastCtaLabel = isEssentialTopic
     ? "🍁 프로필 링크(litt.ly/maplestory_live) 확인"
-    : "✨ 프로필 링크(litt.ly/maplestory_live) · CJA7O6";
+    : "✨ 프로필 링크(litt.ly/maplestory_live) 혜택·꿀팁 확인";
+
+  const displaySubtitleText = isLastScene
+    ? "프로필 링크에서 혜택과 정착 꿀팁을 확인하세요!"
+    : activeCue.text;
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
-      <Audio src={staticFile(scene.audioFile)} />
+      <Audio src={staticFile(scene.audioFile)} volume={1} />
 
       <div
         style={{
@@ -875,7 +926,7 @@ const SceneView: React.FC<{
             position: "absolute",
             inset: 0,
             background:
-              "linear-gradient(to bottom, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.12) 34%, rgba(0,0,0,0.28) 66%, rgba(0,0,0,0.72) 100%)",
+              "linear-gradient(to bottom, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.22) 34%, rgba(0,0,0,0.34) 66%, rgba(0,0,0,0.78) 100%)",
           }}
         />
       </div>
@@ -915,7 +966,7 @@ const SceneView: React.FC<{
               "-3px -3px 0 rgba(0,0,0,0.92), 3px -3px 0 rgba(0,0,0,0.92), -3px 3px 0 rgba(0,0,0,0.92), 3px 3px 0 rgba(0,0,0,0.92), 0 8px 22px rgba(0,0,0,0.85)",
           }}
         >
-          {renderSubtitleBlock(activeCue.text)}
+          {renderSubtitleBlock(displaySubtitleText)}
         </div>
       </div>
 
@@ -956,11 +1007,16 @@ const SceneView: React.FC<{
   );
 };
 
-export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
+export const ShortsVideo: React.FC<ShortsProps> = ({
+  topTitle,
+  scenes,
+  bgmFile,
+}) => {
   const frame = useCurrentFrame();
   const { durationInFrames, fps } = useVideoConfig();
   const progress = Math.min(100, Math.max(0, (frame / durationInFrames) * 100));
   const allScenesText = scenes.map((s) => s.text).join(" ");
+  const topicLabel = getTopicLabel(topTitle, allScenesText);
 
   const titlePop = spring({
     frame,
@@ -981,6 +1037,8 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000", overflow: "hidden" }}>
+      {bgmFile && <Audio src={staticFile(bgmFile)} volume={0.22} loop />}
+
       <Series>
         {scenes.map((scene, index) => (
           <Series.Sequence
@@ -1048,7 +1106,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
                 letterSpacing: "1.2px",
               }}
             >
-              CANADA BRIEFING
+              {topicLabel}
             </span>
             <span
               style={{
