@@ -36,6 +36,8 @@ export type ShortsProps = {
   scenes: SceneItem[];
 };
 
+type UiOverlayMode = "none" | "uncheck_training" | "allow_once_toggle";
+
 const HIGHLIGHT_REGEX =
   /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
 
@@ -46,6 +48,22 @@ const DATE_ONLY_REGEX = /^\d{1,2}월\s*\d{1,2}일$/;
 
 const ESSENTIAL_ITEM_REGEX =
   /(보조배터리|돼지코|멀티탭|정수기|브리타|가습기|스테인리스|송금|Wise|와이즈|유심|eSIM)/i;
+
+const UNCHECK_UI_REGEX =
+  /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄는)/i;
+
+const ALLOW_ONCE_TOGGLE_REGEX =
+  /(한\s*번만\s*허용|한번만\s*허용|결제\s*승인|승인\s*방식|토글|권한\s*설정)/i;
+
+const detectUiOverlayMode = (text: string): UiOverlayMode => {
+  if (ALLOW_ONCE_TOGGLE_REGEX.test(text)) {
+    return "allow_once_toggle";
+  }
+  if (UNCHECK_UI_REGEX.test(text)) {
+    return "uncheck_training";
+  }
+  return "none";
+};
 
 const splitToMaxTwoLines = (raw: string, maxCharsPerLine = 15): string[] => {
   const clean = raw.replace(/\s+/g, " ").trim();
@@ -101,6 +119,184 @@ const renderSubtitleBlock = (text: string) => {
       {lines.map((line, idx) => (
         <div key={idx}>{renderHighlightedText(line)}</div>
       ))}
+    </div>
+  );
+};
+
+const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
+  mode,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const cardEnter = spring({
+    frame: Math.max(0, frame - 4),
+    fps,
+    config: { damping: 16, stiffness: 185, mass: 0.7 },
+  });
+
+  const actionProgress = interpolate(frame, [16, 34], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const easedAction = 1 - Math.pow(1 - actionProgress, 3);
+
+  const isUncheck = mode === "uncheck_training";
+  const checkOpacity = isUncheck ? 1 - easedAction : 0;
+  const toggleKnobX = easedAction * 62;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 520,
+        left: 0,
+        width: "100%",
+        display: "flex",
+        justifyContent: "center",
+        padding: "0 68px",
+        boxSizing: "border-box",
+        zIndex: 4,
+        transform: `translateY(${interpolate(cardEnter, [0, 1], [24, 0])}px) scale(${interpolate(
+          cardEnter,
+          [0, 1],
+          [0.94, 1]
+        )})`,
+        opacity: cardEnter,
+      }}
+    >
+      <div
+        style={{
+          width: "100%",
+          maxWidth: 880,
+          backgroundColor: "rgba(15, 23, 42, 0.95)",
+          border: "2px solid rgba(244, 208, 63, 0.85)",
+          borderRadius: 24,
+          padding: "28px 32px",
+          boxShadow: "0 18px 40px rgba(0, 0, 0, 0.55)",
+          fontFamily,
+          color: "#FFFFFF",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginBottom: 18,
+          }}
+        >
+          <span
+            style={{
+              fontSize: 22,
+              fontWeight: 800,
+              color: "#F4D03F",
+              letterSpacing: "0.5px",
+            }}
+          >
+            {isUncheck ? "설정 · 데이터 학습 관리" : "결제 승인 방식 설정"}
+          </span>
+          <span
+            style={{
+              fontSize: 20,
+              fontWeight: 700,
+              color: isUncheck
+                ? easedAction > 0.5
+                  ? "#86EFAC"
+                  : "#FCA5A5"
+                : easedAction > 0.5
+                ? "#F4D03F"
+                : "#94A3B8",
+            }}
+          >
+            {isUncheck
+              ? easedAction > 0.5
+                ? "체크 해제 완료"
+                : "체크 해제 중..."
+              : easedAction > 0.5
+              ? "한 번만 허용 선택"
+              : "토글 변경 중..."}
+          </span>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            backgroundColor: "rgba(30, 41, 59, 0.95)",
+            borderRadius: 18,
+            padding: "22px 24px",
+            border: "1px solid rgba(148, 163, 184, 0.25)",
+          }}
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 32, fontWeight: 800, color: "#F8FAFC" }}>
+              {isUncheck ? "모델 학습 옵션 사용" : "한 번만 허용"}
+            </div>
+            <div style={{ fontSize: 22, fontWeight: 500, color: "#CBD5E1" }}>
+              {isUncheck
+                ? "네모 체크박스를 꺼서 데이터 학습 차단"
+                : "매 결제 시 승인 후 1회만 허용"}
+            </div>
+          </div>
+
+          {isUncheck ? (
+            <div
+              style={{
+                width: 58,
+                height: 58,
+                borderRadius: 12,
+                border: `3px solid ${easedAction > 0.5 ? "#94A3B8" : "#F4D03F"}`,
+                backgroundColor:
+                  easedAction > 0.5 ? "transparent" : "rgba(244, 208, 63, 0.2)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 36,
+                  fontWeight: 900,
+                  color: "#F4D03F",
+                  opacity: checkOpacity,
+                  lineHeight: 1,
+                }}
+              >
+                ✓
+              </span>
+            </div>
+          ) : (
+            <div
+              style={{
+                width: 126,
+                height: 64,
+                borderRadius: 999,
+                padding: 5,
+                boxSizing: "border-box",
+                backgroundColor:
+                  easedAction > 0.5 ? "#F4D03F" : "rgba(100, 116, 139, 0.7)",
+                display: "flex",
+                alignItems: "center",
+                flexShrink: 0,
+              }}
+            >
+              <div
+                style={{
+                  width: 54,
+                  height: 54,
+                  borderRadius: "50%",
+                  backgroundColor: easedAction > 0.5 ? "#0F172A" : "#FFFFFF",
+                  transform: `translateX(${toggleKnobX}px)`,
+                  boxShadow: "0 4px 10px rgba(0,0,0,0.35)",
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 };
@@ -257,13 +453,21 @@ const SceneView: React.FC<{
   const textOpacity = interpolate(pop, [0, 1], [0.45, 1]);
   const textY = interpolate(pop, [0, 1], [10, 0]);
 
+  const uiMode = detectUiOverlayMode(`${scene.text} ${activeCue.text}`);
+
   const rawStatMatch = scene.text.match(STAT_MATCH_REGEX);
   const validStatText =
     rawStatMatch && !DATE_ONLY_REGEX.test(rawStatMatch[0].trim())
       ? rawStatMatch[0].trim()
       : null;
 
-  const subtitleTop = isLastScene ? 830 : validStatText ? 910 : 940;
+  const subtitleTop = isLastScene
+    ? 830
+    : uiMode !== "none"
+    ? 910
+    : validStatText
+    ? 910
+    : 940;
 
   const ctaPop = spring({
     frame: Math.max(0, frame - 8),
@@ -323,7 +527,9 @@ const SceneView: React.FC<{
         />
       </div>
 
-      {!isLastScene && validStatText && (
+      {!isLastScene && uiMode !== "none" && <UiActionOverlay mode={uiMode} />}
+
+      {!isLastScene && uiMode === "none" && validStatText && (
         <AnimatedStatBadge rawText={validStatText} label={scene.statLabel} />
       )}
 
