@@ -171,13 +171,17 @@ def ensure_diverse_query(query: str, index: int) -> str:
 def build_tailored_visual_prompt(query: str, narration: str, index: int) -> str:
     scene_hints = []
     if re.search(r"장보기|마트|식료품|카트|장바구니|로블로", narration):
-        scene_hints.append("modern grocery aisle with fresh produce and shopping cart")
+        scene_hints.append(
+            "bright supermarket produce aisle with fresh vegetables"
+            if index % 2 == 0
+            else "grocery checkout counter and shopping basket"
+        )
     if re.search(r"알림|세일|가격|구독|해지", narration):
-        scene_hints.append("clean modern smartphone notification interface on desk")
-    if re.search(r"결제|카드|송금|계좌|한도|세금", narration):
+        scene_hints.append("modern smartphone screen showing price drop alert on desk")
+    if re.search(r"은행|연동|차단|결제|카드|송금|계좌|한도|세금", narration):
         scene_hints.append("minimalist fintech payment card and laptop on wooden desk")
-    if re.search(r"설정|옵션|보안|잠금|권한", narration):
-        scene_hints.append("clean modern tablet settings screen in bright room")
+    if re.search(r"설정|옵션|보안|잠금|권한|토큰|초대코드", narration):
+        scene_hints.append("clean modern desk workspace with tablet and notebook")
 
     hint_text = ", ".join(scene_hints) if scene_hints else query
     return (
