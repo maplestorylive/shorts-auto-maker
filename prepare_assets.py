@@ -25,8 +25,8 @@ else:
         "prompt3": "modern suburban house front",
         "narration4": "지금 CRA My Account에서 내 한도를 조회하세요.",
         "prompt4": "person typing laptop desk",
-        "narration5": "나중에 저장해 두고 프로필 링크에서 필수템도 확인하세요!",
-        "prompt5": "canada maple leaf smartphone",
+        "narration5": "나중에 헷갈리지 않게 저장해 두시고, 유용했다면 구독해 두세요!",
+        "prompt5": "notebook pen wooden desk",
     }
 
 VOICE = "en-US-AvaMultilingualNeural"
@@ -46,6 +46,7 @@ BGM_QUERIES = [
 BGM_VOLUME = 1.0
 
 used_urls = set()
+used_queries = set()
 
 TERM_REPLACEMENTS = {
     r"\bBTA\b": "BRITA",
@@ -66,12 +67,33 @@ TTS_PRONUNCIATION_MAP = {
     r"스테인리스": "스테인리스",
 }
 
+BLOCKED_MEDIA_TERMS = [
+    "flag",
+    "flags",
+    "national flag",
+    "turkey",
+    "istanbul",
+    "beach",
+    "resort",
+    "island",
+    "wedding",
+    "couple",
+    "christmas",
+    "santa",
+    "casino",
+    "gambling",
+    "euro",
+    "banknote",
+    "coins",
+    "qr",
+]
+
 FALLBACK_QUERIES = [
-    "canada city winter street",
-    "cozy home living room indoor",
-    "drinking water glass kitchen",
-    "power plug charger cable",
-    "smartphone screen hand",
+    "toronto city buildings skyline",
+    "passport document desk table",
+    "laptop office work desk",
+    "airport terminal building hall",
+    "modern house exterior street",
 ]
 
 
@@ -125,8 +147,20 @@ def download_file(url: str, save_path: str):
 
 def is_irrelevant_media(url: str, tags: str) -> bool:
     combined = f"{url} {tags}".lower()
-    blocked_terms = ["euro", "banknote", "coins", "casino", "gambling"]
-    return any(term in combined for term in blocked_terms)
+    return any(term in combined for term in BLOCKED_MEDIA_TERMS)
+
+
+def ensure_diverse_query(query: str, index: int) -> str:
+    clean_query = " ".join(re.sub(r"[^\w\s]", " ", query).split()[:4]).strip()
+    if not clean_query:
+        return FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
+    if clean_query.lower() not in used_queries:
+        used_queries.add(clean_query.lower())
+        return clean_query
+    fallback_tail = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)].split()[0]
+    diversified = f"{clean_query} {fallback_tail}".strip()
+    used_queries.add(diversified.lower())
+    return diversified
 
 
 def search_pixabay_photo(query: str) -> str | None:
@@ -186,8 +220,11 @@ def search_pixabay_video(query: str, min_duration: float) -> str | None:
 
 
 def fetch_media(query: str, index: int, min_duration: float):
-    clean_query = " ".join(re.sub(r"[^\w\s]", " ", query).split()[:4]).strip()
-    queries_to_try = [q for q in [clean_query, FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]] if q]
+    primary_query = ensure_diverse_query(query, index)
+    fallback_query = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
+    queries_to_try = [primary_query]
+    if fallback_query.lower() != primary_query.lower():
+        queries_to_try.append(fallback_query)
 
     for q in queries_to_try:
         vid_url = search_pixabay_video(q, min_duration)
@@ -377,7 +414,7 @@ def build_fallback_cues(text: str, duration_frames: int):
     return cues
 
 
-async def generate_audio_and_cues(text: str, audio_path: str):
+async def generate_audio_and_cues(text: str, audio_path: str, tail_padding_sec: float = 0.15):
     communicate = edge_tts.Communicate(text, VOICE, rate="+12%")
     words = []
 
@@ -394,7 +431,7 @@ async def generate_audio_and_cues(text: str, audio_path: str):
                     "end": start_sec + dur_sec,
                 })
 
-    duration_sec = get_duration(audio_path) + 0.15
+    duration_sec = get_duration(audio_path) + tail_padding_sec
     duration_frames = max(int(duration_sec * FPS), 1)
 
     if not words:
@@ -444,8 +481,13 @@ async def main():
         if not text:
             continue
 
+        tail_pad = 0.35 if i == 5 else 0.15
         audio_path = f"public/audio_{i}.mp3"
-        duration_sec, duration_frames, cues = await generate_audio_and_cues(spoken_text, audio_path)
+        duration_sec, duration_frames, cues = await generate_audio_and_cues(
+            spoken_text,
+            audio_path,
+            tail_padding_sec=tail_pad,
+        )
 
         media_type, media_file = fetch_media(prompt, i, duration_sec)
 
