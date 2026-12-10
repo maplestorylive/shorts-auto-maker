@@ -80,6 +80,26 @@ const detectUiOverlayMode = (cueText: string, sceneText: string): UiOverlayMode 
   return matchFromSource(sceneText);
 };
 
+const splitHeadlineTwoLines = (title: string): [string, string | null] => {
+  const clean = title.replace(/\s+/g, " ").trim();
+  if (!clean) return ["", null];
+
+  if (clean.includes(",")) {
+    const idx = clean.indexOf(",");
+    const first = clean.slice(0, idx).trim();
+    const second = clean.slice(idx + 1).trim();
+    if (first && second) return [first, second];
+  }
+
+  const words = clean.split(" ");
+  if (words.length >= 3) {
+    const mid = Math.ceil(words.length / 2);
+    return [words.slice(0, mid).join(" "), words.slice(mid).join(" ")];
+  }
+
+  return [clean, null];
+};
+
 const splitToMaxTwoLines = (raw: string, maxCharsPerLine = 15): string[] => {
   const clean = raw.replace(/\s+/g, " ").trim();
   if (!clean) return [""];
@@ -531,243 +551,3 @@ const SceneView: React.FC<{
     ? 910
     : validStatText
     ? 910
-    : 940;
-
-  const ctaPop = spring({
-    frame: Math.max(0, frame - 8),
-    fps,
-    config: { damping: 16, stiffness: 170, mass: 0.75 },
-  });
-  const ctaY = interpolate(ctaPop, [0, 1], [32, 0]);
-
-  const isEssentialTopic = ESSENTIAL_ITEM_REGEX.test(allScenesText);
-  const lastCtaLabel = isEssentialTopic
-    ? "🍁 프로필 링크(litt.ly/maplestory_live) 확인"
-    : "✨ 프로필 링크(litt.ly/maplestory_live) · CJA7O6";
-
-  return (
-    <AbsoluteFill style={{ opacity: sceneFade }}>
-      <Audio src={staticFile(scene.audioFile)} />
-
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          width: 1080,
-          height: 1920,
-          overflow: "hidden",
-        }}
-      >
-        {scene.mediaType === "video" ? (
-          <OffthreadVideo
-            src={staticFile(scene.mediaFile)}
-            muted
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              transform: `translateX(${mediaPanX}px) scale(${mediaScale})`,
-            }}
-          />
-        ) : (
-          <Img
-            src={staticFile(scene.mediaFile)}
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              transform: `translateX(${mediaPanX}px) scale(${mediaScale})`,
-            }}
-          />
-        )}
-
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            background:
-              "linear-gradient(to bottom, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.12) 34%, rgba(0,0,0,0.28) 66%, rgba(0,0,0,0.72) 100%)",
-          }}
-        />
-      </div>
-
-      {!isLastScene && uiMode !== "none" && <UiActionOverlay mode={uiMode} />}
-
-      {!isLastScene && uiMode === "none" && validStatText && (
-        <AnimatedStatBadge rawText={validStatText} label={scene.statLabel} />
-      )}
-
-      <div
-        style={{
-          position: "absolute",
-          top: subtitleTop,
-          left: 0,
-          width: "100%",
-          display: "flex",
-          justifyContent: "center",
-          padding: "0 64px",
-          boxSizing: "border-box",
-          zIndex: 3,
-        }}
-      >
-        <div
-          style={{
-            fontFamily,
-            fontSize: 52,
-            fontWeight: 900,
-            color: "#FFFFFF",
-            textAlign: "center",
-            lineHeight: 1.28,
-            maxWidth: 952,
-            wordBreak: "keep-all",
-            transform: `translateY(${textY}px) scale(${textScale})`,
-            opacity: textOpacity,
-            textShadow:
-              "-3px -3px 0 rgba(0,0,0,0.92), 3px -3px 0 rgba(0,0,0,0.92), -3px 3px 0 rgba(0,0,0,0.92), 3px 3px 0 rgba(0,0,0,0.92), 0 8px 22px rgba(0,0,0,0.85)",
-          }}
-        >
-          {renderSubtitleBlock(activeCue.text)}
-        </div>
-      </div>
-
-      {isLastScene && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: 210,
-            left: 0,
-            width: "100%",
-            display: "flex",
-            justifyContent: "center",
-            padding: "0 64px",
-            boxSizing: "border-box",
-            transform: `translateY(${ctaY}px)`,
-            opacity: ctaPop,
-            zIndex: 4,
-          }}
-        >
-          <div
-            style={{
-              fontFamily,
-              backgroundColor: "#F4D03F",
-              color: "#111111",
-              fontSize: 32,
-              fontWeight: 900,
-              padding: "16px 32px",
-              borderRadius: 999,
-              textAlign: "center",
-              boxShadow: "0 10px 26px rgba(0,0,0,0.5)",
-            }}
-          >
-            {lastCtaLabel}
-          </div>
-        </div>
-      )}
-    </AbsoluteFill>
-  );
-};
-
-export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
-  const frame = useCurrentFrame();
-  const { durationInFrames } = useVideoConfig();
-  const progress = Math.min(100, Math.max(0, (frame / durationInFrames) * 100));
-  const allScenesText = scenes.map((s) => s.text).join(" ");
-
-  let currentStep = 1;
-  let acc = 0;
-  for (let i = 0; i < scenes.length; i++) {
-    acc += scenes[i].durationInFrames;
-    if (frame < acc) {
-      currentStep = i + 1;
-      break;
-    }
-  }
-
-  return (
-    <AbsoluteFill style={{ backgroundColor: "#000000", overflow: "hidden" }}>
-      <Series>
-        {scenes.map((scene, index) => (
-          <Series.Sequence
-            key={index}
-            durationInFrames={scene.durationInFrames}
-          >
-            <SceneView
-              scene={scene}
-              index={index}
-              totalScenes={scenes.length}
-              allScenesText={allScenesText}
-            />
-          </Series.Sequence>
-        ))}
-      </Series>
-
-      <div
-        style={{
-          position: "absolute",
-          top: 165,
-          left: 0,
-          width: 1080,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 10,
-          padding: "0 48px",
-          boxSizing: "border-box",
-          zIndex: 5,
-        }}
-      >
-        <div
-          style={{
-            fontFamily,
-            backgroundColor: "#F4D03F",
-            color: "#111111",
-            fontSize: 50,
-            fontWeight: 900,
-            padding: "14px 32px",
-            borderRadius: 14,
-            textAlign: "center",
-            lineHeight: 1.2,
-            wordBreak: "keep-all",
-            boxShadow: "0 8px 22px rgba(0,0,0,0.4)",
-          }}
-        >
-          {topTitle}
-        </div>
-        <div
-          style={{
-            fontFamily,
-            backgroundColor: "rgba(0, 0, 0, 0.65)",
-            color: "#FFFFFF",
-            fontSize: 24,
-            fontWeight: 800,
-            padding: "5px 18px",
-            borderRadius: 999,
-            letterSpacing: "1.5px",
-          }}
-        >
-          {`0${currentStep} / 0${scenes.length}`}
-        </div>
-      </div>
-
-      <div
-        style={{
-          position: "absolute",
-          bottom: 0,
-          left: 0,
-          width: "100%",
-          height: 10,
-          backgroundColor: "rgba(255,255,255,0.18)",
-          zIndex: 6,
-        }}
-      >
-        <div
-          style={{
-            width: `${progress}%`,
-            height: "100%",
-            backgroundColor: "#F4D03F",
-          }}
-        />
-      </div>
-    </AbsoluteFill>
-  );
-};
