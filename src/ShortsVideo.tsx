@@ -47,7 +47,7 @@ type UiOverlayMode =
   | "bank_link_off_toggle";
 
 const HIGHLIGHT_REGEX =
-  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|차단|해지|CJA7O6|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
+  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|차단|해지|한\s*번만\s*허용|CJA7O6|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
 
 const STAT_MATCH_REGEX =
   /(\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%|\d+\s*V)/i;
@@ -58,16 +58,16 @@ const ESSENTIAL_ITEM_REGEX =
   /(보조배터리|돼지코|멀티탭|정수기|브리타|가습기|스테인리스|송금|Wise|와이즈|유심|eSIM)/i;
 
 const AI_TECH_REGEX =
-  /(AI|Muse|무스|자동화|에이전트|브라우저|클라우드|토큰|모델|앱|설정)/i;
+  /(AI|Muse|뮤즈|무스|자동화|에이전트|브라우저|클라우드|토큰|모델|앱|설정)/i;
 
 const MONEY_TOPIC_REGEX =
   /(은행|계좌|결제|구독|세금|환급|절세|물가|장보기|마트|환율|송금|카드|예산)/i;
 
 const SUBSCRIPTION_CANCEL_REGEX =
-  /(안\s*쓰는\s*구독|구독\s*해지|해지해\s*줘|구독\s*취소|자동결제\s*해지)/i;
+  /(안\s*쓰는\s*구독|구독\s*해지|해지해\s*줘|구독\s*취소|자동결제\s*해지|승인\s*후\s*해지)/i;
 
 const BANK_LINK_OFF_REGEX =
-  /(은행\s*연동|계좌\s*연동|연동\s*피하|연동\s*해제|연동\s*끄|연동을\s*피하|연동을\s*끄)/i;
+  /(은행\s*연동|계좌\s*연동|연동\s*피하|연동\s*해제|연동\s*끄|연동을\s*피하|연동을\s*끄|연동은\s*피하)/i;
 
 const PRICE_ALERT_TOGGLE_REGEX =
   /(가격\s*하락|하락\s*알림|세일\s*알림|가격\s*알림)/i;
@@ -95,16 +95,39 @@ const getStatePulse = (localFrame: number, triggerFrame: number): number => {
   });
 };
 
-const detectUiOverlayMode = (cueText: string): UiOverlayMode => {
+const resolveCueUiState = (
+  cueText: string,
+  cueProgress: number
+): { mode: UiOverlayMode; phaseFrameOffset: number } => {
   const hasBank = BANK_LINK_OFF_REGEX.test(cueText);
+  const hasAllowOnce = ALLOW_ONCE_TOGGLE_REGEX.test(cueText);
   const hasTraining = UNCHECK_UI_REGEX.test(cueText);
-  if (hasBank && hasTraining) return "security_privacy_bundle";
-  if (hasBank) return "bank_link_off_toggle";
-  if (hasTraining) return "uncheck_training";
-  if (SUBSCRIPTION_CANCEL_REGEX.test(cueText)) return "cancel_subscription";
-  if (PRICE_ALERT_TOGGLE_REGEX.test(cueText)) return "price_alert_toggle";
-  if (ALLOW_ONCE_TOGGLE_REGEX.test(cueText)) return "allow_once_toggle";
-  return "none";
+  const hasSubCancel = SUBSCRIPTION_CANCEL_REGEX.test(cueText);
+  const hasPriceAlert = PRICE_ALERT_TOGGLE_REGEX.test(cueText);
+
+  if (hasBank && hasTraining) {
+    return { mode: "security_privacy_bundle", phaseFrameOffset: 0 };
+  }
+
+  if (hasBank && hasAllowOnce) {
+    return cueProgress < 0.52
+      ? { mode: "bank_link_off_toggle", phaseFrameOffset: 0 }
+      : { mode: "allow_once_toggle", phaseFrameOffset: 1 };
+  }
+
+  if (hasSubCancel && hasPriceAlert) {
+    return cueProgress < 0.52
+      ? { mode: "cancel_subscription", phaseFrameOffset: 0 }
+      : { mode: "price_alert_toggle", phaseFrameOffset: 1 };
+  }
+
+  if (hasBank) return { mode: "bank_link_off_toggle", phaseFrameOffset: 0 };
+  if (hasAllowOnce) return { mode: "allow_once_toggle", phaseFrameOffset: 0 };
+  if (hasTraining) return { mode: "uncheck_training", phaseFrameOffset: 0 };
+  if (hasSubCancel) return { mode: "cancel_subscription", phaseFrameOffset: 0 };
+  if (hasPriceAlert) return { mode: "price_alert_toggle", phaseFrameOffset: 0 };
+
+  return { mode: "none", phaseFrameOffset: 0 };
 };
 
 const cleanCueSubtitleText = (raw: string): string => {
@@ -137,29 +160,34 @@ const splitHeadlineTwoLines = (title: string): [string, string | null] => {
   return [clean, null];
 };
 
-const splitToMaxTwoLines = (raw: string, maxCharsPerLine = 15): string[] => {
+const splitToBalancedTwoLines = (raw: string): string[] => {
   const clean = raw.replace(/\s+/g, " ").trim();
   if (!clean) return [""];
-  if (clean.length <= maxCharsPerLine) return [clean];
+  if (clean.length <= 16) return [clean];
 
   const words = clean.split(" ");
-  const lines: string[] = [];
-  let current = "";
+  if (words.length === 1) {
+    const mid = Math.ceil(clean.length / 2);
+    return [clean.slice(0, mid), clean.slice(mid)];
+  }
 
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (candidate.length <= maxCharsPerLine) {
-      current = candidate;
-    } else {
-      if (current) lines.push(current);
-      current = word;
+  const targetHalf = Math.ceil(clean.length / 2);
+  let bestSplitIdx = 1;
+  let bestDiff = Infinity;
+
+  for (let i = 1; i < words.length; i++) {
+    const firstPart = words.slice(0, i).join(" ");
+    const diff = Math.abs(firstPart.length - targetHalf);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestSplitIdx = i;
     }
   }
-  if (current) lines.push(current);
 
-  if (lines.length <= 2) return lines;
-
-  return [lines[0], lines.slice(1).join(" ")];
+  return [
+    words.slice(0, bestSplitIdx).join(" "),
+    words.slice(bestSplitIdx).join(" "),
+  ];
 };
 
 const renderHighlightedText = (text: string) => {
@@ -178,7 +206,7 @@ const renderHighlightedText = (text: string) => {
 };
 
 const renderSubtitleBlock = (text: string) => {
-  const lines = splitToMaxTwoLines(text, 15);
+  const lines = splitToBalancedTwoLines(text);
   return (
     <div
       style={{
@@ -189,7 +217,9 @@ const renderSubtitleBlock = (text: string) => {
       }}
     >
       {lines.map((line, idx) => (
-        <div key={idx}>{renderHighlightedText(line)}</div>
+        <div key={idx} style={{ whiteSpace: "nowrap" }}>
+          {renderHighlightedText(line)}
+        </div>
       ))}
     </div>
   );
@@ -242,13 +272,13 @@ const UiActionOverlay: React.FC<{
   });
 
   if (mode === "cancel_subscription") {
-    const cancelProgress = interpolate(localFrame, [8, 30], [0, 1], {
+    const cancelProgress = interpolate(localFrame, [6, 26], [0, 1], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
     const easedCancel = 1 - Math.pow(1 - cancelProgress, 3);
     const isCanceled = easedCancel >= 0.55;
-    const cancelPulse = getStatePulse(localFrame, 21);
+    const cancelPulse = getStatePulse(localFrame, 18);
 
     return (
       <div
@@ -361,13 +391,13 @@ const UiActionOverlay: React.FC<{
   }
 
   if (mode === "security_privacy_bundle") {
-    const bankProgress = interpolate(localFrame, [6, 30], [0, 1], {
+    const bankProgress = interpolate(localFrame, [6, 28], [0, 1], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
     const easedBank = 1 - Math.pow(1 - bankProgress, 2.5);
 
-    const trainProgress = interpolate(localFrame, [18, 44], [0, 1], {
+    const trainProgress = interpolate(localFrame, [16, 40], [0, 1], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
@@ -375,11 +405,11 @@ const UiActionOverlay: React.FC<{
 
     const bankKnobX = (1 - easedBank) * 62;
     const bankActive = easedBank < 0.5;
-    const bankPulse = getStatePulse(localFrame, 19);
+    const bankPulse = getStatePulse(localFrame, 18);
 
     const trainKnobX = (1 - easedTrain) * 62;
     const trainActive = easedTrain < 0.5;
-    const trainPulse = getStatePulse(localFrame, 32);
+    const trainPulse = getStatePulse(localFrame, 29);
 
     return (
       <div
@@ -502,12 +532,12 @@ const UiActionOverlay: React.FC<{
     );
   }
 
-  const actionProgress = interpolate(localFrame, [8, 28], [0, 1], {
+  const actionProgress = interpolate(localFrame, [6, 25], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
   const easedAction = 1 - Math.pow(1 - actionProgress, 2.5);
-  const actionPulse = getStatePulse(localFrame, 19);
+  const actionPulse = getStatePulse(localFrame, 17);
 
   const isUncheck = mode === "uncheck_training";
   const isPriceAlert = mode === "price_alert_toggle";
@@ -540,8 +570,8 @@ const UiActionOverlay: React.FC<{
       ? "학습 옵션 OFF"
       : "옵션 끄는 중..."
     : easedAction >= 0.5
-    ? "한 번만 허용 선택"
-    : "토글 변경 중...";
+    ? "한 번만 허용 선택 (ON)"
+    : "토글 켜는 중...";
 
   const statusColor = isBankLinkOff
     ? easedAction >= 0.5
@@ -565,7 +595,7 @@ const UiActionOverlay: React.FC<{
     ? "가격 하락 알림 받기"
     : isUncheck
     ? "AI 모델 학습 옵션"
-    : "한 번만 허용";
+    : "결제 승인: 한 번만 허용";
 
   const descLabel = isBankLinkOff
     ? "AI 차단 정책 보호를 위해 계좌 연동 해제"
@@ -819,6 +849,7 @@ const SceneView: React.FC<{
 
   const cueLocalFrame = Math.max(0, frame - activeCue.startFrame);
   const cueDuration = Math.max(activeCue.endFrame - activeCue.startFrame, 1);
+  const cueProgress = Math.min(1, Math.max(0, cueLocalFrame / cueDuration));
 
   const motionSeed = index + resolvedCueIndex;
   const zoomIn = motionSeed % 2 === 0;
@@ -851,7 +882,13 @@ const SceneView: React.FC<{
   const textOpacity = interpolate(pop, [0, 1], [0.45, 1]);
   const textY = interpolate(pop, [0, 1], [10, 0]);
 
-  const uiMode = detectUiOverlayMode(activeCue.text);
+  const { mode: uiMode, phaseFrameOffset } = resolveCueUiState(
+    activeCue.text,
+    cueProgress
+  );
+  const phaseStartFrame =
+    phaseFrameOffset === 1 ? Math.floor(cueDuration * 0.52) : 0;
+  const overlayLocalFrame = Math.max(0, cueLocalFrame - phaseStartFrame);
 
   const rawStatMatch = scene.text.match(STAT_MATCH_REGEX);
   const validStatText =
@@ -882,6 +919,7 @@ const SceneView: React.FC<{
     : "✨ 프로필 링크(litt.ly/maplestory_live) · CJA7O6";
 
   const displaySubtitleText = cleanCueSubtitleText(activeCue.text);
+  const subtitleFontSize = displaySubtitleText.length > 32 ? 46 : 52;
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
@@ -930,7 +968,7 @@ const SceneView: React.FC<{
       </div>
 
       {!isLastScene && uiMode !== "none" && (
-        <UiActionOverlay mode={uiMode} localFrame={cueLocalFrame} />
+        <UiActionOverlay mode={uiMode} localFrame={overlayLocalFrame} />
       )}
 
       {!isLastScene && uiMode === "none" && validStatText && (
@@ -945,7 +983,7 @@ const SceneView: React.FC<{
           width: "100%",
           display: "flex",
           justifyContent: "center",
-          padding: "0 64px",
+          padding: "0 56px",
           boxSizing: "border-box",
           zIndex: 3,
         }}
@@ -953,12 +991,12 @@ const SceneView: React.FC<{
         <div
           style={{
             fontFamily,
-            fontSize: 52,
+            fontSize: subtitleFontSize,
             fontWeight: 900,
             color: "#FFFFFF",
             textAlign: "center",
             lineHeight: 1.28,
-            maxWidth: 952,
+            maxWidth: 968,
             wordBreak: "keep-all",
             transform: `translateY(${textY}px) scale(${textScale})`,
             opacity: textOpacity,
