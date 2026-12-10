@@ -33,6 +33,8 @@ VOICE = "en-US-AvaMultilingualNeural"
 FPS = 30
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 FREESOUND_API_KEY = os.environ.get("FREESOUND_API_KEY", "").strip()
+# 선택: AI 이미지 생성 엔드포인트 (예: Pollinations 또는 커스텀 프록시 URL)
+AI_IMAGE_URL_TEMPLATE = os.environ.get("AI_IMAGE_URL_TEMPLATE", "").strip()
 CUSTOM_BGM_URLS = [
     u.strip()
     for u in os.environ.get("BGM_URLS", "").split(",")
@@ -123,8 +125,8 @@ def infer_stat_label(text: str) -> str | None:
     text_without_dates = re.sub(r"\d{1,2}월\s*\d{1,2}일", "", text)
     if re.search(r"\d+(?:\.\d+)?\s*%", text_without_dates):
         return "핵심 수치"
-    if re.search(r"한도|8,000", text_without_dates):
-        return "연간 한도"
+    if re.search(r"한도|8,000|10억|1억", text_without_dates):
+        return "핵심 한도"
     if re.search(r"110V|220V|볼트", text_without_dates, flags=re.IGNORECASE):
         return "전압 기준"
     if re.search(r"\$\s*\d|\d+\s*(?:달러|원|CAD|USD|KRW)", text_without_dates, flags=re.IGNORECASE):
@@ -227,7 +229,35 @@ def search_pixabay_video(query: str, min_duration: float) -> str | None:
     return None
 
 
+def fetch_ai_generated_image(prompt: str, index: int) -> str | None:
+    if not AI_IMAGE_URL_TEMPLATE:
+        return None
+    enriched_prompt = (
+        f"{prompt}, clean modern AI agent interface, cloud browser automation, "
+        f"high contrast vertical 9:16 composition, no cluttered text"
+    )
+    url = AI_IMAGE_URL_TEMPLATE.format(
+        prompt=urllib.parse.quote(enriched_prompt),
+        seed=index * 101 + 7,
+    )
+    save_path = f"public/media_{index}.jpg"
+    try:
+        download_file(url, save_path)
+        if os.path.exists(save_path) and os.path.getsize(save_path) > 5_000:
+            print(f"AI 생성 이미지 다운로드 완료 ({index}): {prompt}")
+            return f"media_{index}.jpg"
+    except Exception as e:
+        print(f"AI 이미지 생성 실패 ({prompt}):", e)
+    return None
+
+
 def fetch_media(query: str, index: int, min_duration: float):
+    # AI/에이전트/자동화/브라우저 관련 프롬프트이고 AI 이미지 템플릿이 설정된 경우 우선 활용
+    if re.search(r"\b(ai|agent|browser|cloud|automation|dashboard|workflow)\b", query, flags=re.IGNORECASE):
+        ai_img = fetch_ai_generated_image(query, index)
+        if ai_img:
+            return "image", ai_img
+
     primary_query = ensure_diverse_query(query, index)
     fallback_query = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
     queries_to_try = [primary_query]
@@ -247,6 +277,10 @@ def fetch_media(query: str, index: int, min_duration: float):
             save_path = f"public/media_{index}.jpg"
             download_file(img_url, save_path)
             return "image", f"media_{index}.jpg"
+
+    ai_img = fetch_ai_generated_image(query or primary_query, index)
+    if ai_img:
+        return "image", ai_img
 
     fallback_url = f"https://picsum.photos/1080/1920?random={index}"
     save_path = f"public/media_{index}.jpg"
@@ -456,7 +490,8 @@ async def generate_audio_and_cues(text: str, audio_path: str, tail_padding_sec: 
         joined = " ".join(buf_words)
         ends_punct = bool(re.search(r"[.!?]$", w["text"]))
 
-        if ends_punct or len(joined) >= 15:
+        # 자막이 3줄 이상 쌓이지 않도록 10자 내외 또는 3단어 단위로 짧게 끊음
+        if ends_punct or len(joined) >= 10 or len(buf_words) >= 3:
             cues.append({
                 "text": joined,
                 "startFrame": int(buf_start * FPS),
