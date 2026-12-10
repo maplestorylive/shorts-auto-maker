@@ -58,6 +58,14 @@ TERM_REPLACEMENTS = {
 }
 
 TTS_PRONUNCIATION_MAP = {
+    r"Ontario\.ca": "온타리오 닷 씨에이",
+    r"\bOntario\b": "온타리오",
+    r"\bLTB\b": "엘티비",
+    r"\bIRCC\b": "아이알씨씨",
+    r"\bGCKey\b": "지씨키",
+    r"\bLMIA\b": "엘엠아이에이",
+    r"\bSIN\b": "신",
+    r"\bNOC\b": "엔오씨",
     r"\bCRA\b": "씨알에이",
     r"\bTFSA\b": "티에프에스에이",
     r"\bFHSA\b": "에프에이치에스에이",
