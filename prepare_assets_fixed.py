@@ -78,46 +78,14 @@ TTS_PRONUNCIATION_MAP = {
     r"스테인리스": "스테인리스",
 }
 
+# 과도한 필터링으로 정상 컷이 막히지 않도록 명백히 무관한 단어만 최소 유지
 BLOCKED_MEDIA_TERMS = [
     "flag",
     "flags",
-    "national flag",
-    "turkey",
-    "istanbul",
-    "beach",
-    "resort",
-    "island",
     "wedding",
-    "couple",
-    "christmas",
-    "santa",
     "casino",
     "gambling",
-    "euro",
-    "banknote",
-    "coins",
     "qr",
-    "wave",
-    "waves",
-    "ocean",
-    "sea",
-    "forest",
-    "mountain",
-    "rock",
-    "rocks",
-    "valley",
-    "leaf",
-    "leaves",
-    "tree",
-    "trees",
-    "owl",
-    "bird",
-    "wildlife",
-    "animal",
-    "abstract",
-    "neon",
-    "particles",
-    "glow",
 ]
 
 FALLBACK_QUERIES = [
@@ -188,8 +156,7 @@ def is_irrelevant_media(url: str, tags: str) -> bool:
 
 
 def ensure_diverse_query(query: str, index: int) -> str:
-    tokens = [t for t in re.sub(r"[^\w\s]", " ", query).lower().split() if t not in BLOCKED_MEDIA_TERMS]
-    clean_query = " ".join(tokens[:3]).strip()
+    clean_query = " ".join(re.sub(r"[^\w\s]", " ", query).lower().split()[:4]).strip()
     if not clean_query:
         clean_query = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
     if clean_query not in used_queries:
@@ -201,7 +168,26 @@ def ensure_diverse_query(query: str, index: int) -> str:
     return diversified
 
 
-def generate_cloudflare_flux_image(prompt: str, index: int) -> str | None:
+def build_tailored_visual_prompt(query: str, narration: str, index: int) -> str:
+    scene_hints = []
+    if re.search(r"장보기|마트|식료품|카트|장바구니|로블로", narration):
+        scene_hints.append("modern grocery aisle with fresh produce and shopping cart")
+    if re.search(r"알림|세일|가격|구독|해지", narration):
+        scene_hints.append("clean modern smartphone notification interface on desk")
+    if re.search(r"결제|카드|송금|계좌|한도|세금", narration):
+        scene_hints.append("minimalist fintech payment card and laptop on wooden desk")
+    if re.search(r"설정|옵션|보안|잠금|권한", narration):
+        scene_hints.append("clean modern tablet settings screen in bright room")
+
+    hint_text = ", ".join(scene_hints) if scene_hints else query
+    return (
+        f"{hint_text}, {query}, clean editorial photography, vertical 9:16 framing, "
+        f"soft natural studio lighting, uncluttered background, no foreign signage, "
+        f"no text, no letters, no watermarks"
+    )
+
+
+def generate_cloudflare_flux_image(prompt: str, index: int, narration: str = "") -> str | None:
     if not CF_ACCOUNT_ID or not CF_API_TOKEN:
         return None
 
@@ -209,10 +195,7 @@ def generate_cloudflare_flux_image(prompt: str, index: int) -> str | None:
         f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
         f"/ai/run/@cf/black-forest-labs/flux-1-schnell"
     )
-    enriched_prompt = (
-        f"{prompt}, clean modern background scene, vertical 9:16 framing, "
-        f"natural lighting, no text, no letters, no words, no signs, no watermarks, no people"
-    )
+    enriched_prompt = build_tailored_visual_prompt(prompt, narration, index)
     payload = json.dumps({
         "prompt": enriched_prompt,
         "steps": 4,
@@ -237,7 +220,7 @@ def generate_cloudflare_flux_image(prompt: str, index: int) -> str | None:
             with open(save_path, "wb") as f:
                 f.write(base64.b64decode(b64_img))
             if os.path.exists(save_path) and os.path.getsize(save_path) > 5_000:
-                print(f"Cloudflare FLUX 폴백 이미지 생성 완료 ({index}): {prompt}")
+                print(f"Cloudflare FLUX 맞춤 이미지 생성 완료 ({index}): {prompt}")
                 return f"media_{index}.jpg"
     except Exception as e:
         print(f"Cloudflare FLUX 이미지 생성 실패 ({prompt}):", e)
@@ -300,12 +283,29 @@ def search_pixabay_video(query: str, min_duration: float) -> str | None:
     return None
 
 
-def fetch_media(query: str, index: int, min_duration: float):
+def should_prefer_generated_image(query: str, narration: str) -> bool:
+    combined = f"{query} {narration}".lower()
+    return any(
+        k in combined
+        for k in [
+            "grocery", "mart", "장보기", "마트", "알림", "가격", "세일",
+            "구독", "결제", "설정", "토글", "체크",
+        ]
+    )
+
+
+def fetch_media(query: str, index: int, min_duration: float, narration: str = ""):
     primary_query = ensure_diverse_query(query, index)
     fallback_query = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
     queries_to_try = [primary_query]
     if fallback_query.lower() != primary_query.lower():
         queries_to_try.append(fallback_query)
+
+    # 마트/알림/결제/설정 등 디테일과 화면 일관성이 중요한 컷은 맞춤 생성 이미지를 우선 시도
+    if should_prefer_generated_image(primary_query, narration):
+        ai_img = generate_cloudflare_flux_image(primary_query, index, narration=narration)
+        if ai_img:
+            return "image", ai_img
 
     for q in queries_to_try:
         vid_url = search_pixabay_video(q, min_duration)
@@ -321,7 +321,7 @@ def fetch_media(query: str, index: int, min_duration: float):
             if download_file(img_url, save_path):
                 return "image", f"media_{index}.jpg"
 
-    ai_img = generate_cloudflare_flux_image(primary_query, index)
+    ai_img = generate_cloudflare_flux_image(primary_query, index, narration=narration)
     if ai_img:
         return "image", ai_img
 
@@ -568,7 +568,7 @@ async def main():
             tail_padding_sec=tail_pad,
         )
 
-        media_type, media_file = fetch_media(prompt, i, duration_sec)
+        media_type, media_file = fetch_media(prompt, i, duration_sec, narration=text)
 
         scenes.append({
             "text": text,
