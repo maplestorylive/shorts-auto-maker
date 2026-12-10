@@ -37,7 +37,7 @@ export type ShortsProps = {
 };
 
 const HIGHLIGHT_REGEX =
-  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
+  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
 
 const STAT_MATCH_REGEX =
   /(\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%|\d+\s*V)/i;
@@ -53,6 +53,37 @@ const DOC_RULE_REGEX =
 const CONTRAST_ALERT_REGEX =
   /(반전|차이|예외|주의|위험|손해|불이익|손실|함정|증발|벌금|올랐|떨어)/i;
 
+/**
+ * 한 큐의 자막이 3줄 이상 길어지지 않도록 최대 2줄로 깔끔하게 분할합니다.
+ */
+const splitToMaxTwoLines = (raw: string, maxCharsPerLine = 15): string[] => {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (!clean) return [""];
+  if (clean.length <= maxCharsPerLine) return [clean];
+
+  const words = clean.split(" ");
+  const lines: string[] = [];
+  let current = "";
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxCharsPerLine) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+
+  if (lines.length <= 2) return lines;
+
+  // 3줄 이상이면 앞부분을 첫 줄, 나머지를 둘째 줄로 합쳐 2줄 유지
+  const firstLine = lines[0];
+  const restLine = lines.slice(1).join(" ");
+  return [firstLine, restLine];
+};
+
 const renderHighlightedText = (text: string) => {
   const parts = text.split(HIGHLIGHT_REGEX);
   return parts.map((part, i) => {
@@ -66,6 +97,24 @@ const renderHighlightedText = (text: string) => {
       <React.Fragment key={i}>{part}</React.Fragment>
     );
   });
+};
+
+const renderSubtitleBlock = (text: string) => {
+  const lines = splitToMaxTwoLines(text, 15);
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: 6,
+      }}
+    >
+      {lines.map((line, idx) => (
+        <div key={idx}>{renderHighlightedText(line)}</div>
+      ))}
+    </div>
+  );
 };
 
 const AnimatedStatBadge: React.FC<{
@@ -89,10 +138,10 @@ const AnimatedStatBadge: React.FC<{
   const enterSpring = spring({
     frame: Math.max(0, frame - 3),
     fps,
-    config: { damping: 13, stiffness: 200, mass: 0.65 },
+    config: { damping: 14, stiffness: 200, mass: 0.65 },
   });
 
-  const countProgress = interpolate(frame, [4, 26], [0, 1], {
+  const countProgress = interpolate(frame, [4, 24], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -102,15 +151,15 @@ const AnimatedStatBadge: React.FC<{
     ? currentVal.toFixed(decimals)
     : Math.round(currentVal).toLocaleString();
 
-  const pulse = 1 + Math.sin(frame * 0.18) * 0.025;
-  const scale = interpolate(enterSpring, [0, 1], [0.72, 1]) * pulse;
-  const translateY = interpolate(enterSpring, [0, 1], [36, 0]);
+  const pulse = 1 + Math.sin(frame * 0.16) * 0.018;
+  const scale = interpolate(enterSpring, [0, 1], [0.78, 1]) * pulse;
+  const translateY = interpolate(enterSpring, [0, 1], [24, 0]);
 
   return (
     <div
       style={{
         position: "absolute",
-        top: 630,
+        top: 540,
         left: 0,
         width: "100%",
         display: "flex",
@@ -126,13 +175,12 @@ const AnimatedStatBadge: React.FC<{
         <div
           style={{
             fontFamily,
-            backgroundColor: "rgba(0, 0, 0, 0.78)",
+            backgroundColor: "rgba(0, 0, 0, 0.8)",
             color: "#FFFFFF",
-            fontSize: 28,
+            fontSize: 26,
             fontWeight: 700,
-            padding: "6px 20px",
+            padding: "5px 18px",
             borderRadius: 999,
-            letterSpacing: "0.5px",
           }}
         >
           {label}
@@ -141,16 +189,15 @@ const AnimatedStatBadge: React.FC<{
       <div
         style={{
           fontFamily,
-          backgroundColor: "rgba(17, 17, 17, 0.86)",
+          backgroundColor: "rgba(15, 23, 42, 0.9)",
           border: "3px solid #F4D03F",
-          borderRadius: 24,
-          padding: "16px 42px",
+          borderRadius: 22,
+          padding: "14px 36px",
           color: "#F4D03F",
-          fontSize: 74,
+          fontSize: 66,
           fontWeight: 900,
           lineHeight: 1.05,
-          letterSpacing: "-1px",
-          boxShadow: "0 14px 34px rgba(0,0,0,0.55)",
+          boxShadow: "0 12px 28px rgba(0,0,0,0.5)",
         }}
       >
         {`${prefix}${formattedNumber}${suffix}`}
@@ -177,7 +224,7 @@ const ContextualMotionCard: React.FC<{
     config: { damping: 14, stiffness: 190, mass: 0.7 },
   });
 
-  const barProgress = interpolate(frame, [6, 32], [0.15, 1], {
+  const barProgress = interpolate(frame, [6, 30], [0.2, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -190,14 +237,14 @@ const ContextualMotionCard: React.FC<{
   const slideX = interpolate(
     enterSpring,
     [0, 1],
-    [index % 2 === 0 ? -40 : 40, 0]
+    [index % 2 === 0 ? -28 : 28, 0]
   );
 
   return (
     <div
       style={{
         position: "absolute",
-        top: 645,
+        top: 550,
         left: 0,
         width: "100%",
         display: "flex",
@@ -207,7 +254,7 @@ const ContextualMotionCard: React.FC<{
         transform: `translateX(${slideX}px) scale(${interpolate(
           enterSpring,
           [0, 1],
-          [0.88, 1]
+          [0.9, 1]
         )})`,
         opacity: enterSpring,
         zIndex: 4,
@@ -216,24 +263,23 @@ const ContextualMotionCard: React.FC<{
       <div
         style={{
           fontFamily,
-          backgroundColor: "rgba(15, 23, 42, 0.88)",
+          backgroundColor: "rgba(15, 23, 42, 0.9)",
           border: `2px solid ${accentColor}`,
-          borderRadius: 20,
-          padding: "14px 28px",
+          borderRadius: 18,
+          padding: "12px 26px",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          gap: 10,
-          boxShadow: "0 12px 28px rgba(0,0,0,0.5)",
-          minWidth: 340,
+          gap: 8,
+          boxShadow: "0 10px 24px rgba(0,0,0,0.45)",
+          minWidth: 320,
         }}
       >
         <div
           style={{
             color: accentColor,
-            fontSize: 30,
+            fontSize: 28,
             fontWeight: 900,
-            letterSpacing: "0.2px",
           }}
         >
           {badgeText}
@@ -241,7 +287,7 @@ const ContextualMotionCard: React.FC<{
         <div
           style={{
             width: "100%",
-            height: 8,
+            height: 7,
             backgroundColor: "rgba(255,255,255,0.16)",
             borderRadius: 999,
             overflow: "hidden",
@@ -272,7 +318,7 @@ const SceneView: React.FC<{
   const sceneDuration = Math.max(scene.durationInFrames, 1);
   const isLastScene = index === totalScenes - 1;
 
-  const sceneFade = interpolate(frame, [0, 5], [0.5, 1], {
+  const sceneFade = interpolate(frame, [0, 5], [0.65, 1], {
     extrapolateRight: "clamp",
   });
 
@@ -294,50 +340,46 @@ const SceneView: React.FC<{
   const motionSeed = index + resolvedCueIndex;
   const zoomIn = motionSeed % 2 === 0;
   const panDirection =
-    motionSeed % 3 === 0 ? 1 : motionSeed % 3 === 1 ? -1 : 0.5;
+    motionSeed % 3 === 0 ? 1 : motionSeed % 3 === 1 ? -1 : 0.4;
 
+  // UI/화면 이미지가 들어와도 글자가 흐트러지지 않도록 미세 줌/패닝 적용
   const cueZoom =
     scene.mediaType === "image"
       ? zoomIn
-        ? interpolate(cueLocalFrame, [0, cueDuration], [1.03, 1.13], {
+        ? interpolate(cueLocalFrame, [0, cueDuration], [1.01, 1.06], {
             extrapolateRight: "clamp",
           })
-        : interpolate(cueLocalFrame, [0, cueDuration], [1.13, 1.03], {
+        : interpolate(cueLocalFrame, [0, cueDuration], [1.06, 1.01], {
             extrapolateRight: "clamp",
           })
       : zoomIn
-      ? interpolate(cueLocalFrame, [0, cueDuration], [1.02, 1.07], {
+      ? interpolate(cueLocalFrame, [0, cueDuration], [1.01, 1.04], {
           extrapolateRight: "clamp",
         })
-      : interpolate(cueLocalFrame, [0, cueDuration], [1.07, 1.02], {
+      : interpolate(cueLocalFrame, [0, cueDuration], [1.04, 1.01], {
           extrapolateRight: "clamp",
         });
 
   const cuePanX = interpolate(
     cueLocalFrame,
     [0, cueDuration],
-    [-16 * panDirection, 16 * panDirection],
+    [-10 * panDirection, 10 * panDirection],
     {
       extrapolateRight: "clamp",
     }
   );
 
-  const longSceneMicroBump =
-    sceneDuration >= 210 && frame > 15
-      ? 1 + Math.sin((frame / sceneDuration) * Math.PI * 4) * 0.015
-      : 1;
-
-  const mediaScale = cueZoom * longSceneMicroBump;
+  const mediaScale = cueZoom;
   const mediaPanX = cuePanX;
 
   const pop = spring({
     frame: cueLocalFrame,
     fps,
-    config: { damping: 14, stiffness: 240, mass: 0.55 },
+    config: { damping: 15, stiffness: 240, mass: 0.55 },
   });
-  const textScale = interpolate(pop, [0, 1], [0.91, 1]);
-  const textOpacity = interpolate(pop, [0, 1], [0.28, 1]);
-  const textY = interpolate(pop, [0, 1], [15, 0]);
+  const textScale = interpolate(pop, [0, 1], [0.94, 1]);
+  const textOpacity = interpolate(pop, [0, 1], [0.35, 1]);
+  const textY = interpolate(pop, [0, 1], [12, 0]);
 
   const rawStatMatch = scene.text.match(STAT_MATCH_REGEX);
   const validStatText =
@@ -350,18 +392,15 @@ const SceneView: React.FC<{
     !validStatText &&
     (DOC_RULE_REGEX.test(scene.text) || CONTRAST_ALERT_REGEX.test(scene.text));
 
-  const subtitleTop = isLastScene
-    ? 760
-    : validStatText || hasContextualCard
-    ? 890
-    : 820;
+  const hasBadgeAbove = !isLastScene && Boolean(validStatText || hasContextualCard);
+  const subtitleTop = isLastScene ? 820 : hasBadgeAbove ? 920 : 880;
 
   const ctaPop = spring({
     frame: Math.max(0, frame - 8),
     fps,
     config: { damping: 15, stiffness: 160, mass: 0.8 },
   });
-  const ctaY = interpolate(ctaPop, [0, 1], [70, 0]);
+  const ctaY = interpolate(ctaPop, [0, 1], [50, 0]);
 
   const isEssentialTopic = ESSENTIAL_ITEM_REGEX.test(allScenesText);
   const lastCtaLabel = isEssentialTopic
@@ -409,7 +448,7 @@ const SceneView: React.FC<{
             position: "absolute",
             inset: 0,
             background:
-              "linear-gradient(to bottom, rgba(0,0,0,0.6) 0%, rgba(0,0,0,0.34) 28%, rgba(0,0,0,0.52) 62%, rgba(0,0,0,0.78) 100%)",
+              "linear-gradient(to bottom, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.25) 30%, rgba(0,0,0,0.45) 62%, rgba(0,0,0,0.78) 100%)",
           }}
         />
       </div>
@@ -430,7 +469,7 @@ const SceneView: React.FC<{
           width: "100%",
           display: "flex",
           justifyContent: "center",
-          padding: "0 64px",
+          padding: "0 56px",
           boxSizing: "border-box",
           zIndex: 3,
         }}
@@ -438,20 +477,23 @@ const SceneView: React.FC<{
         <div
           style={{
             fontFamily,
-            fontSize: 58,
+            fontSize: 54,
             fontWeight: 900,
             color: "#FFFFFF",
             textAlign: "center",
-            lineHeight: 1.32,
-            maxWidth: 940,
+            lineHeight: 1.25,
+            maxWidth: 968,
             wordBreak: "keep-all",
+            backgroundColor: "rgba(0, 0, 0, 0.52)",
+            padding: "16px 28px",
+            borderRadius: 20,
             transform: `translateY(${textY}px) scale(${textScale})`,
             opacity: textOpacity,
             textShadow:
-              "-4px -4px 0 #000, 4px -4px 0 #000, -4px 4px 0 #000, 4px 4px 0 #000, 0 8px 22px rgba(0,0,0,0.9)",
+              "-3px -3px 0 #000, 3px -3px 0 #000, -3px 3px 0 #000, 3px 3px 0 #000, 0 8px 20px rgba(0,0,0,0.85)",
           }}
         >
-          {renderHighlightedText(activeCue.text)}
+          {renderSubtitleBlock(activeCue.text)}
         </div>
       </div>
 
@@ -570,9 +612,9 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
             fontFamily,
             backgroundColor: "#F4D03F",
             color: "#111111",
-            fontSize: 58,
+            fontSize: 54,
             fontWeight: 900,
-            padding: "18px 40px",
+            padding: "16px 36px",
             borderRadius: 14,
             textAlign: "center",
             lineHeight: 1.2,
