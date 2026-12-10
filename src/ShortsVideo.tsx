@@ -64,13 +64,13 @@ const MONEY_TOPIC_REGEX =
   /(은행|계좌|결제|구독|세금|환급|절세|물가|장보기|마트|환율|송금|카드|예산)/i;
 
 const SUBSCRIPTION_CANCEL_REGEX =
-  /(안\s*쓰는\s*구독|구독\s*해지|해지해\s*줘|구독\s*취소|자동결제\s*해지|승인\s*후\s*해지)/i;
+  /(안\s*쓰는\s*구독|구독\s*해지|해지해\s*줘|구독\s*취소|자동결제\s*해지|승인\s*후\s*해지|해지해\s*줍니다)/i;
 
 const BANK_LINK_OFF_REGEX =
-  /(은행\s*연동|계좌\s*연동|연동\s*피하|연동\s*해제|연동\s*끄|연동을\s*피하|연동을\s*끄|연동은\s*피하)/i;
+  /(은행|계좌|연동\s*피하|연동\s*해제|연동\s*끄|연동을\s*피하|연동을\s*끄|연동은\s*피하|AI를\s*차단)/i;
 
 const PRICE_ALERT_TOGGLE_REGEX =
-  /(가격\s*하락|하락\s*알림|세일\s*알림|가격\s*알림)/i;
+  /(가격.*하락|하락.*알림|세일.*알림|가격.*알림|알림도|알림을)/i;
 
 const ALLOW_ONCE_TOGGLE_REGEX =
   /(한\s*번만\s*허용|한번만\s*허용|결제\s*승인|승인\s*방식|권한\s*설정)/i;
@@ -97,6 +97,9 @@ const getStatePulse = (localFrame: number, triggerFrame: number): number => {
 
 const resolveCueUiState = (
   cueText: string,
+  sceneText: string,
+  sceneIndex: number,
+  cueIndex: number,
   cueProgress: number
 ): { mode: UiOverlayMode; phaseFrameOffset: number } => {
   const hasBank = BANK_LINK_OFF_REGEX.test(cueText);
@@ -126,6 +129,19 @@ const resolveCueUiState = (
   if (hasTraining) return { mode: "uncheck_training", phaseFrameOffset: 0 };
   if (hasSubCancel) return { mode: "cancel_subscription", phaseFrameOffset: 0 };
   if (hasPriceAlert) return { mode: "price_alert_toggle", phaseFrameOffset: 0 };
+
+  if (
+    sceneIndex === 2 &&
+    cueIndex > 0 &&
+    !hasSubCancel &&
+    (PRICE_ALERT_TOGGLE_REGEX.test(sceneText) || /알림|하락|세일/.test(cueText))
+  ) {
+    return { mode: "price_alert_toggle", phaseFrameOffset: 0 };
+  }
+
+  if (sceneIndex === 3 && (BANK_LINK_OFF_REGEX.test(sceneText) || UNCHECK_UI_REGEX.test(sceneText))) {
+    return { mode: "security_privacy_bundle", phaseFrameOffset: 0 };
+  }
 
   return { mode: "none", phaseFrameOffset: 0 };
 };
@@ -391,13 +407,13 @@ const UiActionOverlay: React.FC<{
   }
 
   if (mode === "security_privacy_bundle") {
-    const bankProgress = interpolate(localFrame, [6, 28], [0, 1], {
+    const bankProgress = interpolate(localFrame, [6, 30], [0, 1], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
     const easedBank = 1 - Math.pow(1 - bankProgress, 2.5);
 
-    const trainProgress = interpolate(localFrame, [16, 40], [0, 1], {
+    const trainProgress = interpolate(localFrame, [18, 44], [0, 1], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
@@ -405,11 +421,11 @@ const UiActionOverlay: React.FC<{
 
     const bankKnobX = (1 - easedBank) * 62;
     const bankActive = easedBank < 0.5;
-    const bankPulse = getStatePulse(localFrame, 18);
+    const bankPulse = getStatePulse(localFrame, 19);
 
     const trainKnobX = (1 - easedTrain) * 62;
     const trainActive = easedTrain < 0.5;
-    const trainPulse = getStatePulse(localFrame, 29);
+    const trainPulse = getStatePulse(localFrame, 32);
 
     return (
       <div
@@ -884,6 +900,9 @@ const SceneView: React.FC<{
 
   const { mode: uiMode, phaseFrameOffset } = resolveCueUiState(
     activeCue.text,
+    scene.text,
+    index,
+    resolvedCueIndex,
     cueProgress
   );
   const phaseStartFrame =
