@@ -551,3 +551,307 @@ const SceneView: React.FC<{
     ? 910
     : validStatText
     ? 910
+    : 940;
+
+  const ctaPop = spring({
+    frame: Math.max(0, frame - 8),
+    fps,
+    config: { damping: 16, stiffness: 170, mass: 0.75 },
+  });
+  const ctaY = interpolate(ctaPop, [0, 1], [32, 0]);
+
+  const isEssentialTopic = ESSENTIAL_ITEM_REGEX.test(allScenesText);
+  const lastCtaLabel = isEssentialTopic
+    ? "🍁 프로필 링크(litt.ly/maplestory_live) 확인"
+    : "✨ 프로필 링크(litt.ly/maplestory_live) · CJA7O6";
+
+  return (
+    <AbsoluteFill style={{ opacity: sceneFade }}>
+      <Audio src={staticFile(scene.audioFile)} />
+
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          width: 1080,
+          height: 1920,
+          overflow: "hidden",
+        }}
+      >
+        {scene.mediaType === "video" ? (
+          <OffthreadVideo
+            src={staticFile(scene.mediaFile)}
+            muted
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              transform: `translateX(${mediaPanX}px) scale(${mediaScale})`,
+            }}
+          />
+        ) : (
+          <Img
+            src={staticFile(scene.mediaFile)}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              transform: `translateX(${mediaPanX}px) scale(${mediaScale})`,
+            }}
+          />
+        )}
+
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            background:
+              "linear-gradient(to bottom, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.12) 34%, rgba(0,0,0,0.28) 66%, rgba(0,0,0,0.72) 100%)",
+          }}
+        />
+      </div>
+
+      {!isLastScene && uiMode !== "none" && <UiActionOverlay mode={uiMode} />}
+
+      {!isLastScene && uiMode === "none" && validStatText && (
+        <AnimatedStatBadge rawText={validStatText} label={scene.statLabel} />
+      )}
+
+      <div
+        style={{
+          position: "absolute",
+          top: subtitleTop,
+          left: 0,
+          width: "100%",
+          display: "flex",
+          justifyContent: "center",
+          padding: "0 64px",
+          boxSizing: "border-box",
+          zIndex: 3,
+        }}
+      >
+        <div
+          style={{
+            fontFamily,
+            fontSize: 52,
+            fontWeight: 900,
+            color: "#FFFFFF",
+            textAlign: "center",
+            lineHeight: 1.28,
+            maxWidth: 952,
+            wordBreak: "keep-all",
+            transform: `translateY(${textY}px) scale(${textScale})`,
+            opacity: textOpacity,
+            textShadow:
+              "-3px -3px 0 rgba(0,0,0,0.92), 3px -3px 0 rgba(0,0,0,0.92), -3px 3px 0 rgba(0,0,0,0.92), 3px 3px 0 rgba(0,0,0,0.92), 0 8px 22px rgba(0,0,0,0.85)",
+          }}
+        >
+          {renderSubtitleBlock(activeCue.text)}
+        </div>
+      </div>
+
+      {isLastScene && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: 210,
+            left: 0,
+            width: "100%",
+            display: "flex",
+            justifyContent: "center",
+            padding: "0 64px",
+            boxSizing: "border-box",
+            transform: `translateY(${ctaY}px)`,
+            opacity: ctaPop,
+            zIndex: 4,
+          }}
+        >
+          <div
+            style={{
+              fontFamily,
+              backgroundColor: "#F4D03F",
+              color: "#111111",
+              fontSize: 32,
+              fontWeight: 900,
+              padding: "16px 32px",
+              borderRadius: 999,
+              textAlign: "center",
+              boxShadow: "0 10px 26px rgba(0,0,0,0.5)",
+            }}
+          >
+            {lastCtaLabel}
+          </div>
+        </div>
+      )}
+    </AbsoluteFill>
+  );
+};
+
+export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
+  const frame = useCurrentFrame();
+  const { durationInFrames, fps } = useVideoConfig();
+  const progress = Math.min(100, Math.max(0, (frame / durationInFrames) * 100));
+  const allScenesText = scenes.map((s) => s.text).join(" ");
+
+  const titlePop = spring({
+    frame,
+    fps,
+    config: { damping: 16, stiffness: 200, mass: 0.7 },
+  });
+  const [headlineTop, headlineBottom] = splitHeadlineTwoLines(topTitle);
+
+  let currentStep = 1;
+  let acc = 0;
+  for (let i = 0; i < scenes.length; i++) {
+    acc += scenes[i].durationInFrames;
+    if (frame < acc) {
+      currentStep = i + 1;
+      break;
+    }
+  }
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: "#000000", overflow: "hidden" }}>
+      <Series>
+        {scenes.map((scene, index) => (
+          <Series.Sequence
+            key={index}
+            durationInFrames={scene.durationInFrames}
+          >
+            <SceneView
+              scene={scene}
+              index={index}
+              totalScenes={scenes.length}
+              allScenesText={allScenesText}
+            />
+          </Series.Sequence>
+        ))}
+      </Series>
+
+      <div
+        style={{
+          position: "absolute",
+          top: 150,
+          left: 0,
+          width: 1080,
+          display: "flex",
+          justifyContent: "center",
+          padding: "0 48px",
+          boxSizing: "border-box",
+          zIndex: 5,
+          transform: `translateY(${interpolate(titlePop, [0, 1], [-14, 0])}px) scale(${interpolate(
+            titlePop,
+            [0, 1],
+            [0.95, 1]
+          )})`,
+          opacity: titlePop,
+        }}
+      >
+        <div
+          style={{
+            width: "100%",
+            maxWidth: 960,
+            backgroundColor: "rgba(15, 23, 42, 0.88)",
+            border: "2px solid rgba(244, 208, 63, 0.65)",
+            borderTop: "6px solid #F4D03F",
+            borderRadius: 22,
+            padding: "20px 32px 24px",
+            boxSizing: "border-box",
+            boxShadow: "0 16px 36px rgba(0, 0, 0, 0.62)",
+            fontFamily,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: 12,
+              paddingBottom: 10,
+              borderBottom: "1px solid rgba(148, 163, 184, 0.22)",
+            }}
+          >
+            <span
+              style={{
+                fontSize: 21,
+                fontWeight: 800,
+                color: "#94A3B8",
+                letterSpacing: "1.2px",
+              }}
+            >
+              CANADA BRIEFING
+            </span>
+            <span
+              style={{
+                backgroundColor: "rgba(244, 208, 63, 0.16)",
+                border: "1px solid rgba(244, 208, 63, 0.55)",
+                color: "#F4D03F",
+                fontSize: 22,
+                fontWeight: 900,
+                padding: "3px 14px",
+                borderRadius: 999,
+                letterSpacing: "1.2px",
+              }}
+            >
+              {`0${currentStep} / 0${scenes.length}`}
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              textAlign: "center",
+              gap: 6,
+              wordBreak: "keep-all",
+            }}
+          >
+            <div
+              style={{
+                fontSize: headlineBottom ? 42 : 52,
+                fontWeight: 800,
+                color: headlineBottom ? "#F8FAFC" : "#F4D03F",
+                lineHeight: 1.2,
+              }}
+            >
+              {headlineTop}
+            </div>
+            {headlineBottom && (
+              <div
+                style={{
+                  fontSize: 54,
+                  fontWeight: 900,
+                  color: "#F4D03F",
+                  lineHeight: 1.18,
+                }}
+              >
+                {headlineBottom}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div
+        style={{
+          position: "absolute",
+          bottom: 0,
+          left: 0,
+          width: "100%",
+          height: 10,
+          backgroundColor: "rgba(255,255,255,0.18)",
+          zIndex: 6,
+        }}
+      >
+        <div
+          style={{
+            width: `${progress}%`,
+            height: "100%",
+            backgroundColor: "#F4D03F",
+          }}
+        />
+      </div>
+    </AbsoluteFill>
+  );
+};
