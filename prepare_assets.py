@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 import random
@@ -33,8 +34,8 @@ VOICE = "en-US-AvaMultilingualNeural"
 FPS = 30
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 FREESOUND_API_KEY = os.environ.get("FREESOUND_API_KEY", "").strip()
-# 선택: AI 이미지 생성 엔드포인트 (예: Pollinations 또는 커스텀 프록시 URL)
-AI_IMAGE_URL_TEMPLATE = os.environ.get("AI_IMAGE_URL_TEMPLATE", "").strip()
+CF_ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
+CF_API_TOKEN = os.environ.get("CF_API_TOKEN", "").strip()
 CUSTOM_BGM_URLS = [
     u.strip()
     for u in os.environ.get("BGM_URLS", "").split(",")
@@ -173,6 +174,49 @@ def ensure_diverse_query(query: str, index: int) -> str:
     return diversified
 
 
+def generate_cloudflare_flux_image(prompt: str, index: int) -> str | None:
+    if not CF_ACCOUNT_ID or not CF_API_TOKEN:
+        return None
+
+    api_url = (
+        f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
+        f"/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    )
+    enriched_prompt = (
+        f"{prompt}, modern sleek digital visual, high contrast vertical 9:16 composition, "
+        f"cinematic lighting, clean UI or realistic scene, no garbled text or watermarks"
+    )
+    payload = json.dumps({
+        "prompt": enriched_prompt,
+        "steps": 4,
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        api_url,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {CF_API_TOKEN}",
+            "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0",
+        },
+        method="POST",
+    )
+    save_path = f"public/media_{index}.jpg"
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            res_json = json.loads(resp.read().decode("utf-8"))
+        b64_img = res_json.get("result", {}).get("image")
+        if b64_img:
+            with open(save_path, "wb") as f:
+                f.write(base64.b64decode(b64_img))
+            if os.path.exists(save_path) and os.path.getsize(save_path) > 5_000:
+                print(f"Cloudflare FLUX 이미지 생성 완료 ({index}): {prompt}")
+                return f"media_{index}.jpg"
+    except Exception as e:
+        print(f"Cloudflare FLUX 이미지 생성 실패 ({prompt}):", e)
+    return None
+
+
 def search_pixabay_photo(query: str) -> str | None:
     if not PIXABAY_API_KEY:
         return None
@@ -229,35 +273,13 @@ def search_pixabay_video(query: str, min_duration: float) -> str | None:
     return None
 
 
-def fetch_ai_generated_image(prompt: str, index: int) -> str | None:
-    if not AI_IMAGE_URL_TEMPLATE:
-        return None
-    enriched_prompt = (
-        f"{prompt}, clean modern AI agent interface, cloud browser automation, "
-        f"high contrast vertical 9:16 composition, no cluttered text"
-    )
-    url = AI_IMAGE_URL_TEMPLATE.format(
-        prompt=urllib.parse.quote(enriched_prompt),
-        seed=index * 101 + 7,
-    )
-    save_path = f"public/media_{index}.jpg"
-    try:
-        download_file(url, save_path)
-        if os.path.exists(save_path) and os.path.getsize(save_path) > 5_000:
-            print(f"AI 생성 이미지 다운로드 완료 ({index}): {prompt}")
-            return f"media_{index}.jpg"
-    except Exception as e:
-        print(f"AI 이미지 생성 실패 ({prompt}):", e)
-    return None
-
-
 def fetch_media(query: str, index: int, min_duration: float):
-    # AI/에이전트/자동화/브라우저 관련 프롬프트이고 AI 이미지 템플릿이 설정된 경우 우선 활용
-    if re.search(r"\b(ai|agent|browser|cloud|automation|dashboard|workflow)\b", query, flags=re.IGNORECASE):
-        ai_img = fetch_ai_generated_image(query, index)
-        if ai_img:
-            return "image", ai_img
+    # 1순위: Cloudflare Workers AI (FLUX.1-schnell)로 주제 맞춤형 고화질 이미지 생성
+    ai_img = generate_cloudflare_flux_image(query, index)
+    if ai_img:
+        return "image", ai_img
 
+    # 2순위: API 미설정 또는 일일 무료 한도 소진 시 기존 Pixabay 스톡으로 자동 폴백
     primary_query = ensure_diverse_query(query, index)
     fallback_query = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
     queries_to_try = [primary_query]
@@ -277,10 +299,6 @@ def fetch_media(query: str, index: int, min_duration: float):
             save_path = f"public/media_{index}.jpg"
             download_file(img_url, save_path)
             return "image", f"media_{index}.jpg"
-
-    ai_img = fetch_ai_generated_image(query or primary_query, index)
-    if ai_img:
-        return "image", ai_img
 
     fallback_url = f"https://picsum.photos/1080/1920?random={index}"
     save_path = f"public/media_{index}.jpg"
@@ -490,7 +508,6 @@ async def generate_audio_and_cues(text: str, audio_path: str, tail_padding_sec: 
         joined = " ".join(buf_words)
         ends_punct = bool(re.search(r"[.!?]$", w["text"]))
 
-        # 자막이 3줄 이상 쌓이지 않도록 10자 내외 또는 3단어 단위로 짧게 끊음
         if ends_punct or len(joined) >= 10 or len(buf_words) >= 3:
             cues.append({
                 "text": joined,
