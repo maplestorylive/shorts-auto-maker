@@ -38,9 +38,11 @@ export type ShortsProps = {
 
 type UiOverlayMode =
   | "none"
+  | "cancel_subscription"
+  | "price_alert_toggle"
+  | "security_privacy_bundle"
   | "uncheck_training"
   | "allow_once_toggle"
-  | "price_alert_toggle"
   | "bank_link_off_toggle";
 
 const HIGHLIGHT_REGEX =
@@ -54,30 +56,41 @@ const DATE_ONLY_REGEX = /^\d{1,2}월\s*\d{1,2}일$/;
 const ESSENTIAL_ITEM_REGEX =
   /(보조배터리|돼지코|멀티탭|정수기|브리타|가습기|스테인리스|송금|Wise|와이즈|유심|eSIM)/i;
 
+const SUBSCRIPTION_CANCEL_REGEX =
+  /(안\s*쓰는\s*구독|구독\s*해지|해지해\s*줘|구독\s*취소|자동결제\s*해지)/i;
+
 const BANK_LINK_OFF_REGEX =
   /(은행\s*연동|계좌\s*연동|연동\s*피하|연동\s*해제|연동\s*끄|연동을\s*피하|연동을\s*끄)/i;
 
 const PRICE_ALERT_TOGGLE_REGEX =
-  /(가격\s*하락|하락\s*알림|세일\s*알림|가격\s*알림|알림)/i;
+  /(가격\s*하락|하락\s*알림|세일\s*알림|가격\s*알림)/i;
 
 const ALLOW_ONCE_TOGGLE_REGEX =
-  /(한\s*번만\s*허용|한번만\s*허용|결제\s*승인|승인\s*방식|토글|권한\s*설정)/i;
+  /(한\s*번만\s*허용|한번만\s*허용|결제\s*승인|승인\s*방식|권한\s*설정)/i;
 
 const UNCHECK_UI_REGEX =
-  /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄는)/i;
+  /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄세요)/i;
 
 const detectUiOverlayMode = (cueText: string, sceneText: string): UiOverlayMode => {
-  const matchFromSource = (src: string): UiOverlayMode => {
-    if (BANK_LINK_OFF_REGEX.test(src)) return "bank_link_off_toggle";
-    if (PRICE_ALERT_TOGGLE_REGEX.test(src)) return "price_alert_toggle";
-    if (ALLOW_ONCE_TOGGLE_REGEX.test(src)) return "allow_once_toggle";
-    if (UNCHECK_UI_REGEX.test(src)) return "uncheck_training";
-    return "none";
-  };
+  const hasBank = BANK_LINK_OFF_REGEX.test(cueText);
+  const hasTraining = UNCHECK_UI_REGEX.test(cueText);
+  if (hasBank && hasTraining) return "security_privacy_bundle";
+  if (hasBank) return "bank_link_off_toggle";
+  if (hasTraining) return "uncheck_training";
+  if (SUBSCRIPTION_CANCEL_REGEX.test(cueText)) return "cancel_subscription";
+  if (PRICE_ALERT_TOGGLE_REGEX.test(cueText)) return "price_alert_toggle";
+  if (ALLOW_ONCE_TOGGLE_REGEX.test(cueText)) return "allow_once_toggle";
 
-  const cueMode = matchFromSource(cueText);
-  if (cueMode !== "none") return cueMode;
-  return matchFromSource(sceneText);
+  const sceneHasBank = BANK_LINK_OFF_REGEX.test(sceneText);
+  const sceneHasTraining = UNCHECK_UI_REGEX.test(sceneText);
+  if (sceneHasBank && sceneHasTraining) return "security_privacy_bundle";
+  if (sceneHasBank) return "bank_link_off_toggle";
+  if (sceneHasTraining) return "uncheck_training";
+  if (SUBSCRIPTION_CANCEL_REGEX.test(sceneText)) return "cancel_subscription";
+  if (PRICE_ALERT_TOGGLE_REGEX.test(sceneText)) return "price_alert_toggle";
+  if (ALLOW_ONCE_TOGGLE_REGEX.test(sceneText)) return "allow_once_toggle";
+
+  return "none";
 };
 
 const splitHeadlineTwoLines = (title: string): [string, string | null] => {
@@ -158,6 +171,38 @@ const renderSubtitleBlock = (text: string) => {
   );
 };
 
+const TogglePill: React.FC<{
+  active: boolean;
+  knobOffset: number;
+}> = ({ active, knobOffset }) => {
+  return (
+    <div
+      style={{
+        width: 122,
+        height: 60,
+        borderRadius: 999,
+        padding: 5,
+        boxSizing: "border-box",
+        backgroundColor: active ? "#F4D03F" : "rgba(100, 116, 139, 0.7)",
+        display: "flex",
+        alignItems: "center",
+        flexShrink: 0,
+      }}
+    >
+      <div
+        style={{
+          width: 50,
+          height: 50,
+          borderRadius: "50%",
+          backgroundColor: active ? "#0F172A" : "#FFFFFF",
+          transform: `translateX(${knobOffset}px)`,
+          boxShadow: "0 4px 10px rgba(0,0,0,0.35)",
+        }}
+      />
+    </div>
+  );
+};
+
 const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
   mode,
 }) => {
@@ -165,16 +210,263 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
   const { fps } = useVideoConfig();
 
   const cardEnter = spring({
-    frame: Math.max(0, frame - 3),
+    frame: Math.max(0, frame - 2),
     fps,
-    config: { damping: 16, stiffness: 190, mass: 0.7 },
+    config: { damping: 16, stiffness: 180, mass: 0.75 },
   });
 
-  const actionProgress = interpolate(frame, [10, 24], [0, 1], {
+  if (mode === "cancel_subscription") {
+    const cancelProgress = interpolate(frame, [10, 34], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+    const easedCancel = 1 - Math.pow(1 - cancelProgress, 3);
+    const isCanceled = easedCancel >= 0.55;
+
+    return (
+      <div
+        style={{
+          position: "absolute",
+          top: 475,
+          left: 0,
+          width: "100%",
+          display: "flex",
+          justifyContent: "center",
+          padding: "0 72px",
+          boxSizing: "border-box",
+          zIndex: 4,
+          transform: `translateY(${interpolate(cardEnter, [0, 1], [22, 0])}px) scale(${interpolate(
+            cardEnter,
+            [0, 1],
+            [0.95, 1]
+          )})`,
+          opacity: cardEnter,
+        }}
+      >
+        <div
+          style={{
+            width: "100%",
+            maxWidth: 840,
+            backgroundColor: "rgba(15, 23, 42, 0.96)",
+            border: "2px solid rgba(244, 208, 63, 0.88)",
+            borderRadius: 24,
+            padding: "24px 30px",
+            boxShadow: "0 18px 40px rgba(0, 0, 0, 0.58)",
+            fontFamily,
+            color: "#FFFFFF",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: 14,
+            }}
+          >
+            <span
+              style={{
+                fontSize: 21,
+                fontWeight: 800,
+                color: "#F4D03F",
+                letterSpacing: "0.5px",
+              }}
+            >
+              구독 · 자동결제 관리
+            </span>
+            <span
+              style={{
+                fontSize: 20,
+                fontWeight: 800,
+                color: isCanceled ? "#86EFAC" : "#FDE047",
+              }}
+            >
+              {isCanceled ? "해지 완료 (CANCELLED)" : "승인 후 해지 중..."}
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              backgroundColor: "rgba(30, 41, 59, 0.95)",
+              borderRadius: 18,
+              padding: "20px 24px",
+              border: "1px solid rgba(148, 163, 184, 0.25)",
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ fontSize: 30, fontWeight: 800, color: "#F8FAFC" }}>
+                미사용 정기구독 3건
+              </div>
+              <div style={{ fontSize: 21, fontWeight: 500, color: "#CBD5E1" }}>
+                {isCanceled
+                  ? "불필요한 자동결제 청구 차단됨"
+                  : "사용자 승인 확인 후 구독 해지 진행"}
+              </div>
+            </div>
+
+            <div
+              style={{
+                backgroundColor: isCanceled
+                  ? "rgba(34, 197, 94, 0.2)"
+                  : "#F4D03F",
+                border: isCanceled
+                  ? "2px solid #86EFAC"
+                  : "2px solid #F4D03F",
+                color: isCanceled ? "#86EFAC" : "#0F172A",
+                fontSize: 24,
+                fontWeight: 900,
+                padding: "12px 22px",
+                borderRadius: 14,
+                flexShrink: 0,
+              }}
+            >
+              {isCanceled ? "✓ 해지됨" : "해지 승인"}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (mode === "security_privacy_bundle") {
+    const bankProgress = interpolate(frame, [8, 36], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+    const easedBank = 1 - Math.pow(1 - bankProgress, 2.5);
+
+    const trainProgress = interpolate(frame, [22, 50], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+    const easedTrain = 1 - Math.pow(1 - trainProgress, 2.5);
+
+    const bankKnobX = (1 - easedBank) * 62;
+    const bankActive = easedBank < 0.5;
+
+    const trainKnobX = (1 - easedTrain) * 62;
+    const trainActive = easedTrain < 0.5;
+
+    return (
+      <div
+        style={{
+          position: "absolute",
+          top: 465,
+          left: 0,
+          width: "100%",
+          display: "flex",
+          justifyContent: "center",
+          padding: "0 72px",
+          boxSizing: "border-box",
+          zIndex: 4,
+          transform: `translateY(${interpolate(cardEnter, [0, 1], [22, 0])}px) scale(${interpolate(
+            cardEnter,
+            [0, 1],
+            [0.95, 1]
+          )})`,
+          opacity: cardEnter,
+        }}
+      >
+        <div
+          style={{
+            width: "100%",
+            maxWidth: 840,
+            backgroundColor: "rgba(15, 23, 42, 0.96)",
+            border: "2px solid rgba(244, 208, 63, 0.88)",
+            borderRadius: 24,
+            padding: "22px 28px",
+            boxShadow: "0 18px 40px rgba(0, 0, 0, 0.58)",
+            fontFamily,
+            color: "#FFFFFF",
+            display: "flex",
+            flexDirection: "column",
+            gap: 14,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <span
+              style={{
+                fontSize: 20,
+                fontWeight: 800,
+                color: "#F4D03F",
+                letterSpacing: "0.5px",
+              }}
+            >
+              보안 · 개인정보 필수 설정
+            </span>
+            <span
+              style={{
+                fontSize: 19,
+                fontWeight: 700,
+                color: easedTrain >= 0.5 ? "#86EFAC" : "#FCA5A5",
+              }}
+            >
+              {easedTrain >= 0.5 ? "연동 차단 · 학습 OFF" : "설정 끄는 중..."}
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              backgroundColor: "rgba(30, 41, 59, 0.95)",
+              borderRadius: 16,
+              padding: "16px 22px",
+              border: "1px solid rgba(148, 163, 184, 0.25)",
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 27, fontWeight: 800, color: "#F8FAFC" }}>
+                은행 계좌 자동 연동
+              </div>
+              <div style={{ fontSize: 19, fontWeight: 500, color: "#CBD5E1" }}>
+                {easedBank >= 0.5 ? "차단 정책 보호를 위해 OFF" : "연동 해제 진행 중..."}
+              </div>
+            </div>
+            <TogglePill active={bankActive} knobOffset={bankKnobX} />
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              backgroundColor: "rgba(30, 41, 59, 0.95)",
+              borderRadius: 16,
+              padding: "16px 22px",
+              border: "1px solid rgba(148, 163, 184, 0.25)",
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 27, fontWeight: 800, color: "#F8FAFC" }}>
+                AI 모델 학습 옵션
+              </div>
+              <div style={{ fontSize: 19, fontWeight: 500, color: "#CBD5E1" }}>
+                {easedTrain >= 0.5 ? "내 데이터 학습 차단 완료 (OFF)" : "학습 옵션 끄는 중..."}
+              </div>
+            </div>
+            <TogglePill active={trainActive} knobOffset={trainKnobX} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const actionProgress = interpolate(frame, [10, 32], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const easedAction = 1 - Math.pow(1 - actionProgress, 3);
+  const easedAction = 1 - Math.pow(1 - actionProgress, 2.5);
 
   const isUncheck = mode === "uncheck_training";
   const isPriceAlert = mode === "price_alert_toggle";
@@ -184,7 +476,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
   const toggleKnobX = isBankLinkOff
     ? (1 - easedAction) * 62
     : easedAction * 62;
-  const isToggleActive = isBankLinkOff ? easedAction <= 0.5 : easedAction > 0.5;
+  const isToggleActive = isBankLinkOff ? easedAction < 0.5 : easedAction >= 0.5;
 
   const headerLabel = isBankLinkOff
     ? "보안 · 금융 계좌 연동"
@@ -195,34 +487,34 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
     : "결제 승인 방식 설정";
 
   const statusLabel = isBankLinkOff
-    ? easedAction > 0.5
+    ? easedAction >= 0.5
       ? "연동 차단됨 (OFF)"
       : "연동 끄는 중..."
     : isPriceAlert
-    ? easedAction > 0.5
+    ? easedAction >= 0.5
       ? "알림 켜짐 (ON)"
       : "알림 켜는 중..."
     : isUncheck
-    ? easedAction > 0.5
-      ? "체크 해제 완료"
-      : "체크 해제 중..."
-    : easedAction > 0.5
+    ? easedAction >= 0.5
+      ? "학습 옵션 OFF"
+      : "옵션 끄는 중..."
+    : easedAction >= 0.5
     ? "한 번만 허용 선택"
     : "토글 변경 중...";
 
   const statusColor = isBankLinkOff
-    ? easedAction > 0.5
+    ? easedAction >= 0.5
       ? "#86EFAC"
       : "#FCA5A5"
     : isPriceAlert
-    ? easedAction > 0.5
+    ? easedAction >= 0.5
       ? "#F4D03F"
       : "#94A3B8"
     : isUncheck
-    ? easedAction > 0.5
+    ? easedAction >= 0.5
       ? "#86EFAC"
       : "#FCA5A5"
-    : easedAction > 0.5
+    : easedAction >= 0.5
     ? "#F4D03F"
     : "#94A3B8";
 
@@ -231,7 +523,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
     : isPriceAlert
     ? "가격 하락 알림 받기"
     : isUncheck
-    ? "모델 학습 옵션 사용"
+    ? "AI 모델 학습 옵션"
     : "한 번만 허용";
 
   const descLabel = isBankLinkOff
@@ -239,7 +531,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
     : isPriceAlert
     ? "관심 상품 세일·가격 인하 시 즉시 알림"
     : isUncheck
-    ? "네모 체크박스를 꺼서 데이터 학습 차단"
+    ? "설정에서 학습 옵션을 꺼서 데이터 보호"
     : "매 결제 시 승인 후 1회만 허용";
 
   return (
@@ -330,9 +622,9 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
                 width: 58,
                 height: 58,
                 borderRadius: 12,
-                border: `3px solid ${easedAction > 0.5 ? "#94A3B8" : "#F4D03F"}`,
+                border: `3px solid ${easedAction >= 0.5 ? "#94A3B8" : "#F4D03F"}`,
                 backgroundColor:
-                  easedAction > 0.5 ? "transparent" : "rgba(244, 208, 63, 0.2)",
+                  easedAction >= 0.5 ? "transparent" : "rgba(244, 208, 63, 0.2)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -352,32 +644,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
               </span>
             </div>
           ) : (
-            <div
-              style={{
-                width: 126,
-                height: 64,
-                borderRadius: 999,
-                padding: 5,
-                boxSizing: "border-box",
-                backgroundColor: isToggleActive
-                  ? "#F4D03F"
-                  : "rgba(100, 116, 139, 0.7)",
-                display: "flex",
-                alignItems: "center",
-                flexShrink: 0,
-              }}
-            >
-              <div
-                style={{
-                  width: 54,
-                  height: 54,
-                  borderRadius: "50%",
-                  backgroundColor: isToggleActive ? "#0F172A" : "#FFFFFF",
-                  transform: `translateX(${toggleKnobX}px)`,
-                  boxShadow: "0 4px 10px rgba(0,0,0,0.35)",
-                }}
-              />
-            </div>
+            <TogglePill active={isToggleActive} knobOffset={toggleKnobX} />
           )}
         </div>
       </div>
@@ -547,6 +814,8 @@ const SceneView: React.FC<{
 
   const subtitleTop = isLastScene
     ? 830
+    : uiMode === "security_privacy_bundle"
+    ? 960
     : uiMode !== "none"
     ? 910
     : validStatText
