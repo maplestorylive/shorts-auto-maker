@@ -6,6 +6,7 @@ import random
 import re
 import shutil
 import subprocess
+import time
 import urllib.parse
 import urllib.request
 import edge_tts
@@ -78,7 +79,6 @@ TTS_PRONUNCIATION_MAP = {
     r"스테인리스": "스테인리스",
 }
 
-# 과도한 필터링으로 정상 컷이 막히지 않도록 명백히 무관한 단어만 최소 유지
 BLOCKED_MEDIA_TERMS = [
     "flag",
     "flags",
@@ -168,6 +168,38 @@ def ensure_diverse_query(query: str, index: int) -> str:
     return diversified
 
 
+def build_pixabay_fallback_queries(query: str, narration: str, index: int) -> list[str]:
+    candidates = []
+    words = [w for w in re.sub(r"[^\w\s]", " ", query).lower().split() if len(w) > 1]
+
+    if query.strip():
+        candidates.append(query.strip())
+    if len(words) >= 2:
+        candidates.append(" ".join(words[:2]))
+        candidates.append(" ".join(words[-2:]))
+    for w in words:
+        if w not in ("vertical", "image", "photo", "screen", "view"):
+            candidates.append(w)
+
+    if re.search(r"알림|세일|가격|구독|해지|결제|카드|계좌|은행", narration):
+        candidates.extend(["smartphone screen", "credit card", "finance desk"])
+    elif re.search(r"설정|옵션|보안|잠금|권한|토큰|초대코드", narration):
+        candidates.extend(["laptop desk", "digital tablet", "modern workspace"])
+    elif re.search(r"장보기|마트|식료품", narration):
+        candidates.extend(["grocery store", "shopping basket"])
+
+    candidates.append(FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)])
+
+    deduped = []
+    seen = set()
+    for c in candidates:
+        c_clean = " ".join(c.lower().split()).strip()
+        if c_clean and c_clean not in seen:
+            seen.add(c_clean)
+            deduped.append(c_clean)
+    return deduped
+
+
 def build_tailored_visual_prompt(query: str, narration: str, index: int) -> str:
     scene_hints = []
     if re.search(r"장보기|마트|식료품|카트|장바구니|로블로", narration):
@@ -191,7 +223,12 @@ def build_tailored_visual_prompt(query: str, narration: str, index: int) -> str:
     )
 
 
-def generate_cloudflare_flux_image(prompt: str, index: int, narration: str = "") -> str | None:
+def generate_cloudflare_flux_image(
+    prompt: str,
+    index: int,
+    narration: str = "",
+    retries: int = 3,
+) -> str | None:
     if not CF_ACCOUNT_ID or not CF_API_TOKEN:
         return None
 
@@ -205,33 +242,42 @@ def generate_cloudflare_flux_image(prompt: str, index: int, narration: str = "")
         "steps": 4,
     }).encode("utf-8")
 
-    req = urllib.request.Request(
-        api_url,
-        data=payload,
-        headers={
-            "Authorization": f"Bearer {CF_API_TOKEN}",
-            "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0",
-        },
-        method="POST",
-    )
     save_path = f"public/media_{index}.jpg"
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            res_json = json.loads(resp.read().decode("utf-8"))
-        b64_img = res_json.get("result", {}).get("image")
-        if b64_img:
-            with open(save_path, "wb") as f:
-                f.write(base64.b64decode(b64_img))
-            if os.path.exists(save_path) and os.path.getsize(save_path) > 5_000:
-                print(f"Cloudflare FLUX 맞춤 이미지 생성 완료 ({index}): {prompt}")
-                return f"media_{index}.jpg"
-    except Exception as e:
-        print(f"Cloudflare FLUX 이미지 생성 실패 ({prompt}):", e)
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(
+            api_url,
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {CF_API_TOKEN}",
+                "Content-Type": "application/json",
+                "User-Agent": "Mozilla/5.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                res_json = json.loads(resp.read().decode("utf-8"))
+            b64_img = res_json.get("result", {}).get("image")
+            if b64_img:
+                with open(save_path, "wb") as f:
+                    f.write(base64.b64decode(b64_img))
+                if os.path.exists(save_path) and os.path.getsize(save_path) > 5_000:
+                    print(f"Cloudflare FLUX 맞춤 이미지 생성 완료 ({index}): {prompt}")
+                    return f"media_{index}.jpg"
+            print(f"Cloudflare FLUX 빈 응답 ({index}, 시도 {attempt + 1}/{retries + 1})")
+        except Exception as e:
+            print(
+                f"Cloudflare FLUX 이미지 생성 실패 "
+                f"({index}, 시도 {attempt + 1}/{retries + 1}, {prompt}):",
+                e,
+            )
+
+        if attempt < retries:
+            time.sleep(1.5 * (attempt + 1))
     return None
 
 
-def search_pixabay_photo(query: str) -> str | None:
+def search_pixabay_photo(query: str, allow_reuse: bool = False) -> str | None:
     if not PIXABAY_API_KEY:
         return None
     encoded = urllib.parse.quote(query)
@@ -247,7 +293,9 @@ def search_pixabay_photo(query: str) -> str | None:
             for hit in res_data.get("hits", []):
                 candidate = hit.get("largeImageURL") or hit.get("webformatURL")
                 tags = hit.get("tags", "")
-                if candidate and candidate not in used_urls and not is_irrelevant_media(candidate, tags):
+                if not candidate or is_irrelevant_media(candidate, tags):
+                    continue
+                if allow_reuse or candidate not in used_urls:
                     used_urls.add(candidate)
                     return candidate
     except Exception as e:
@@ -255,7 +303,7 @@ def search_pixabay_photo(query: str) -> str | None:
     return None
 
 
-def search_pixabay_video(query: str, min_duration: float) -> str | None:
+def search_pixabay_video(query: str, min_duration: float, allow_reuse: bool = False) -> str | None:
     if not PIXABAY_API_KEY:
         return None
     encoded = urllib.parse.quote(query)
@@ -279,11 +327,36 @@ def search_pixabay_video(query: str, min_duration: float) -> str | None:
                     url = v.get("url")
                     w = v.get("width", 0)
                     h = v.get("height", 0)
-                    if url and url not in used_urls and (h >= w * 0.8 or key in ("medium", "small")):
+                    if not url or not (h >= w * 0.8 or key in ("medium", "small")):
+                        continue
+                    if allow_reuse or url not in used_urls:
                         used_urls.add(url)
                         return url
     except Exception as e:
         print(f"Pixabay 영상 검색 실패 ({query}):", e)
+    return None
+
+
+def search_pixabay_best_fallback(query: str, min_duration: float, index: int, narration: str = ""):
+    fallback_queries = build_pixabay_fallback_queries(query, narration, index)
+
+    for reuse_flag in (False, True):
+        for q in fallback_queries:
+            vid_url = search_pixabay_video(q, min_duration, allow_reuse=reuse_flag)
+            if vid_url:
+                save_path = f"public/media_{index}.mp4"
+                if download_file(vid_url, save_path):
+                    print(f"FLUX 실패 -> Pixabay 영상 폴백 확보 ({index}): {q}")
+                    return "video", f"media_{index}.mp4"
+
+        for q in fallback_queries:
+            img_url = search_pixabay_photo(q, allow_reuse=reuse_flag)
+            if img_url:
+                save_path = f"public/media_{index}.jpg"
+                if download_file(img_url, save_path):
+                    print(f"FLUX 실패 -> Pixabay 사진 폴백 확보 ({index}): {q}")
+                    return "image", f"media_{index}.jpg"
+
     return None
 
 
@@ -300,34 +373,34 @@ def should_prefer_generated_image(query: str, narration: str) -> bool:
 
 def fetch_media(query: str, index: int, min_duration: float, narration: str = ""):
     primary_query = ensure_diverse_query(query, index)
-    fallback_query = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
-    queries_to_try = [primary_query]
-    if fallback_query.lower() != primary_query.lower():
-        queries_to_try.append(fallback_query)
 
-    # 마트/알림/결제/설정 등 디테일과 화면 일관성이 중요한 컷은 맞춤 생성 이미지를 우선 시도
     if should_prefer_generated_image(primary_query, narration):
         ai_img = generate_cloudflare_flux_image(primary_query, index, narration=narration)
         if ai_img:
             return "image", ai_img
+        pixabay_hit = search_pixabay_best_fallback(primary_query, min_duration, index, narration=narration)
+        if pixabay_hit:
+            return pixabay_hit
 
-    for q in queries_to_try:
-        vid_url = search_pixabay_video(q, min_duration)
-        if vid_url:
-            save_path = f"public/media_{index}.mp4"
-            if download_file(vid_url, save_path):
-                return "video", f"media_{index}.mp4"
+    vid_url = search_pixabay_video(primary_query, min_duration)
+    if vid_url:
+        save_path = f"public/media_{index}.mp4"
+        if download_file(vid_url, save_path):
+            return "video", f"media_{index}.mp4"
 
-    for q in queries_to_try:
-        img_url = search_pixabay_photo(q)
-        if img_url:
-            save_path = f"public/media_{index}.jpg"
-            if download_file(img_url, save_path):
-                return "image", f"media_{index}.jpg"
+    img_url = search_pixabay_photo(primary_query)
+    if img_url:
+        save_path = f"public/media_{index}.jpg"
+        if download_file(img_url, save_path):
+            return "image", f"media_{index}.jpg"
 
     ai_img = generate_cloudflare_flux_image(primary_query, index, narration=narration)
     if ai_img:
         return "image", ai_img
+
+    pixabay_hit = search_pixabay_best_fallback(primary_query, min_duration, index, narration=narration)
+    if pixabay_hit:
+        return pixabay_hit
 
     fallback_url = f"https://picsum.photos/1080/1920?random={index}"
     save_path = f"public/media_{index}.jpg"
