@@ -42,7 +42,7 @@ jobs:
           BGM_URLS: ${{ secrets.BGM_URLS }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: python prepare_assets.py
+        run: python prepare_assets_fixed.py
 
       - name: Render Video with Remotion
         run: npx remotion render src/index.ts ShortsVideo out/video.mp4 --props=./public/props.json
