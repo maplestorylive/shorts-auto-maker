@@ -86,8 +86,8 @@ const getTopicLabel = (title: string, allText: string): string => {
   return "CANADA BRIEFING";
 };
 
-const getStatePulse = (frame: number, triggerFrame: number): number => {
-  const delta = frame - triggerFrame;
+const getStatePulse = (localFrame: number, triggerFrame: number): number => {
+  const delta = localFrame - triggerFrame;
   if (delta < 0 || delta > 12) return 1;
   return interpolate(delta, [0, 5, 12], [1, 1.055, 1], {
     extrapolateLeft: "clamp",
@@ -95,7 +95,7 @@ const getStatePulse = (frame: number, triggerFrame: number): number => {
   });
 };
 
-const detectUiOverlayMode = (cueText: string, sceneText: string): UiOverlayMode => {
+const detectUiOverlayMode = (cueText: string): UiOverlayMode => {
   const hasBank = BANK_LINK_OFF_REGEX.test(cueText);
   const hasTraining = UNCHECK_UI_REGEX.test(cueText);
   if (hasBank && hasTraining) return "security_privacy_bundle";
@@ -104,17 +104,17 @@ const detectUiOverlayMode = (cueText: string, sceneText: string): UiOverlayMode 
   if (SUBSCRIPTION_CANCEL_REGEX.test(cueText)) return "cancel_subscription";
   if (PRICE_ALERT_TOGGLE_REGEX.test(cueText)) return "price_alert_toggle";
   if (ALLOW_ONCE_TOGGLE_REGEX.test(cueText)) return "allow_once_toggle";
-
-  const sceneHasBank = BANK_LINK_OFF_REGEX.test(sceneText);
-  const sceneHasTraining = UNCHECK_UI_REGEX.test(sceneText);
-  if (sceneHasBank && sceneHasTraining) return "security_privacy_bundle";
-  if (sceneHasBank) return "bank_link_off_toggle";
-  if (sceneHasTraining) return "uncheck_training";
-  if (SUBSCRIPTION_CANCEL_REGEX.test(sceneText)) return "cancel_subscription";
-  if (PRICE_ALERT_TOGGLE_REGEX.test(sceneText)) return "price_alert_toggle";
-  if (ALLOW_ONCE_TOGGLE_REGEX.test(sceneText)) return "allow_once_toggle";
-
   return "none";
+};
+
+const cleanCueSubtitleText = (raw: string): string => {
+  return raw
+    .replace(/\(https?:\/\/[^)]+\)/gi, "")
+    .replace(/\(litt\.ly\/[^)]+\)/gi, "")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/litt\.ly\/\S+/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
 };
 
 const splitHeadlineTwoLines = (title: string): [string, string | null] => {
@@ -229,26 +229,26 @@ const TogglePill: React.FC<{
   );
 };
 
-const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
-  mode,
-}) => {
-  const frame = useCurrentFrame();
+const UiActionOverlay: React.FC<{
+  mode: Exclude<UiOverlayMode, "none">;
+  localFrame: number;
+}> = ({ mode, localFrame }) => {
   const { fps } = useVideoConfig();
 
   const cardEnter = spring({
-    frame: Math.max(0, frame - 2),
+    frame: Math.max(0, localFrame),
     fps,
-    config: { damping: 16, stiffness: 180, mass: 0.75 },
+    config: { damping: 16, stiffness: 185, mass: 0.72 },
   });
 
   if (mode === "cancel_subscription") {
-    const cancelProgress = interpolate(frame, [10, 34], [0, 1], {
+    const cancelProgress = interpolate(localFrame, [8, 30], [0, 1], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
     const easedCancel = 1 - Math.pow(1 - cancelProgress, 3);
     const isCanceled = easedCancel >= 0.55;
-    const cancelPulse = getStatePulse(frame, 24);
+    const cancelPulse = getStatePulse(localFrame, 21);
 
     return (
       <div
@@ -361,13 +361,13 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
   }
 
   if (mode === "security_privacy_bundle") {
-    const bankProgress = interpolate(frame, [8, 36], [0, 1], {
+    const bankProgress = interpolate(localFrame, [6, 30], [0, 1], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
     const easedBank = 1 - Math.pow(1 - bankProgress, 2.5);
 
-    const trainProgress = interpolate(frame, [22, 50], [0, 1], {
+    const trainProgress = interpolate(localFrame, [18, 44], [0, 1], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
@@ -375,11 +375,11 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
 
     const bankKnobX = (1 - easedBank) * 62;
     const bankActive = easedBank < 0.5;
-    const bankPulse = getStatePulse(frame, 22);
+    const bankPulse = getStatePulse(localFrame, 19);
 
     const trainKnobX = (1 - easedTrain) * 62;
     const trainActive = easedTrain < 0.5;
-    const trainPulse = getStatePulse(frame, 36);
+    const trainPulse = getStatePulse(localFrame, 32);
 
     return (
       <div
@@ -502,12 +502,12 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
     );
   }
 
-  const actionProgress = interpolate(frame, [10, 32], [0, 1], {
+  const actionProgress = interpolate(localFrame, [8, 28], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
   const easedAction = 1 - Math.pow(1 - actionProgress, 2.5);
-  const actionPulse = getStatePulse(frame, 21);
+  const actionPulse = getStatePulse(localFrame, 19);
 
   const isUncheck = mode === "uncheck_training";
   const isPriceAlert = mode === "price_alert_toggle";
@@ -851,7 +851,7 @@ const SceneView: React.FC<{
   const textOpacity = interpolate(pop, [0, 1], [0.45, 1]);
   const textY = interpolate(pop, [0, 1], [10, 0]);
 
-  const uiMode = detectUiOverlayMode(activeCue.text, scene.text);
+  const uiMode = detectUiOverlayMode(activeCue.text);
 
   const rawStatMatch = scene.text.match(STAT_MATCH_REGEX);
   const validStatText =
@@ -879,11 +879,9 @@ const SceneView: React.FC<{
   const isEssentialTopic = ESSENTIAL_ITEM_REGEX.test(allScenesText);
   const lastCtaLabel = isEssentialTopic
     ? "🍁 프로필 링크(litt.ly/maplestory_live) 확인"
-    : "✨ 프로필 링크(litt.ly/maplestory_live) 혜택·꿀팁 확인";
+    : "✨ 프로필 링크(litt.ly/maplestory_live) · CJA7O6";
 
-  const displaySubtitleText = isLastScene
-    ? "프로필 링크에서 혜택과 정착 꿀팁을 확인하세요!"
-    : activeCue.text;
+  const displaySubtitleText = cleanCueSubtitleText(activeCue.text);
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
@@ -931,7 +929,9 @@ const SceneView: React.FC<{
         />
       </div>
 
-      {!isLastScene && uiMode !== "none" && <UiActionOverlay mode={uiMode} />}
+      {!isLastScene && uiMode !== "none" && (
+        <UiActionOverlay mode={uiMode} localFrame={cueLocalFrame} />
+      )}
 
       {!isLastScene && uiMode === "none" && validStatText && (
         <AnimatedStatBadge rawText={validStatText} label={scene.statLabel} />
