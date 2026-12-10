@@ -44,6 +44,15 @@ const STAT_MATCH_REGEX =
 
 const DATE_ONLY_REGEX = /^\d{1,2}월\s*\d{1,2}일$/;
 
+const ESSENTIAL_ITEM_REGEX =
+  /(보조배터리|돼지코|멀티탭|정수기|브리타|가습기|스테인리스|송금|Wise|와이즈|유심|eSIM)/i;
+
+const DOC_RULE_REGEX =
+  /(서류|양식|통지|고지|신청|접수|계정|인증|기한|규정|기준|조건|LTB|IRCC|CRA|GCKey|LMIA|SIN)/i;
+
+const CONTRAST_ALERT_REGEX =
+  /(반전|차이|예외|주의|위험|손해|불이익|손실|함정|증발|벌금|올랐|떨어)/i;
+
 const renderHighlightedText = (text: string) => {
   const parts = text.split(HIGHLIGHT_REGEX);
   return parts.map((part, i) => {
@@ -150,11 +159,114 @@ const AnimatedStatBadge: React.FC<{
   );
 };
 
+const ContextualMotionCard: React.FC<{
+  text: string;
+  index: number;
+}> = ({ text, index }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const isDocRule = DOC_RULE_REGEX.test(text);
+  const isContrast = CONTRAST_ALERT_REGEX.test(text);
+
+  if (!isDocRule && !isContrast) return null;
+
+  const enterSpring = spring({
+    frame: Math.max(0, frame - 4),
+    fps,
+    config: { damping: 14, stiffness: 190, mass: 0.7 },
+  });
+
+  const barProgress = interpolate(frame, [6, 32], [0.15, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+
+  const badgeText = isDocRule
+    ? "📋 공식 서류·절차 체크"
+    : "⚡ 핵심 기준·주의 포인트";
+
+  const accentColor = isDocRule ? "#38BDF8" : "#F4D03F";
+  const slideX = interpolate(
+    enterSpring,
+    [0, 1],
+    [index % 2 === 0 ? -40 : 40, 0]
+  );
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 645,
+        left: 0,
+        width: "100%",
+        display: "flex",
+        justifyContent: "center",
+        padding: "0 80px",
+        boxSizing: "border-box",
+        transform: `translateX(${slideX}px) scale(${interpolate(
+          enterSpring,
+          [0, 1],
+          [0.88, 1]
+        )})`,
+        opacity: enterSpring,
+        zIndex: 4,
+      }}
+    >
+      <div
+        style={{
+          fontFamily,
+          backgroundColor: "rgba(15, 23, 42, 0.88)",
+          border: `2px solid ${accentColor}`,
+          borderRadius: 20,
+          padding: "14px 28px",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 10,
+          boxShadow: "0 12px 28px rgba(0,0,0,0.5)",
+          minWidth: 340,
+        }}
+      >
+        <div
+          style={{
+            color: accentColor,
+            fontSize: 30,
+            fontWeight: 900,
+            letterSpacing: "0.2px",
+          }}
+        >
+          {badgeText}
+        </div>
+        <div
+          style={{
+            width: "100%",
+            height: 8,
+            backgroundColor: "rgba(255,255,255,0.16)",
+            borderRadius: 999,
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              width: `${Math.round(barProgress * 100)}%`,
+              height: "100%",
+              backgroundColor: accentColor,
+              borderRadius: 999,
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const SceneView: React.FC<{
   scene: SceneItem;
   index: number;
   totalScenes: number;
-}> = ({ scene, index, totalScenes }) => {
+  allScenesText: string;
+}> = ({ scene, index, totalScenes, allScenesText }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const sceneDuration = Math.max(scene.durationInFrames, 1);
@@ -179,33 +291,44 @@ const SceneView: React.FC<{
   const cueLocalFrame = Math.max(0, frame - activeCue.startFrame);
   const cueDuration = Math.max(activeCue.endFrame - activeCue.startFrame, 1);
 
-  // 자막 큐가 바뀔 때마다 줌/패닝 방향과 마이크로 줌을 교차시켜 지루함 줄이기
   const motionSeed = index + resolvedCueIndex;
   const zoomIn = motionSeed % 2 === 0;
-  const cueZoom = zoomIn
-    ? interpolate(cueLocalFrame, [0, cueDuration], [1.03, 1.13], {
-        extrapolateRight: "clamp",
-      })
-    : interpolate(cueLocalFrame, [0, cueDuration], [1.13, 1.03], {
-        extrapolateRight: "clamp",
-      });
+  const panDirection =
+    motionSeed % 3 === 0 ? 1 : motionSeed % 3 === 1 ? -1 : 0.5;
 
-  const panDirection = motionSeed % 3 === 0 ? 1 : motionSeed % 3 === 1 ? -1 : 0.5;
-  const cuePanX = interpolate(cueLocalFrame, [0, cueDuration], [-16 * panDirection, 16 * panDirection], {
-    extrapolateRight: "clamp",
-  });
+  const cueZoom =
+    scene.mediaType === "image"
+      ? zoomIn
+        ? interpolate(cueLocalFrame, [0, cueDuration], [1.03, 1.13], {
+            extrapolateRight: "clamp",
+          })
+        : interpolate(cueLocalFrame, [0, cueDuration], [1.13, 1.03], {
+            extrapolateRight: "clamp",
+          })
+      : zoomIn
+      ? interpolate(cueLocalFrame, [0, cueDuration], [1.02, 1.07], {
+          extrapolateRight: "clamp",
+        })
+      : interpolate(cueLocalFrame, [0, cueDuration], [1.07, 1.02], {
+          extrapolateRight: "clamp",
+        });
 
-  // 7초 이상 긴 장면에서는 중간 구간에 미세한 마이크로 팝 리듬 추가
+  const cuePanX = interpolate(
+    cueLocalFrame,
+    [0, cueDuration],
+    [-16 * panDirection, 16 * panDirection],
+    {
+      extrapolateRight: "clamp",
+    }
+  );
+
   const longSceneMicroBump =
     sceneDuration >= 210 && frame > 15
       ? 1 + Math.sin((frame / sceneDuration) * Math.PI * 4) * 0.015
       : 1;
 
-  const mediaScale =
-    scene.mediaType === "image"
-      ? cueZoom * longSceneMicroBump
-      : 1 + (longSceneMicroBump - 1);
-  const mediaPanX = scene.mediaType === "image" ? cuePanX : 0;
+  const mediaScale = cueZoom * longSceneMicroBump;
+  const mediaPanX = cuePanX;
 
   const pop = spring({
     frame: cueLocalFrame,
@@ -222,7 +345,16 @@ const SceneView: React.FC<{
       ? rawStatMatch[0].trim()
       : null;
 
-  const subtitleTop = isLastScene ? 760 : validStatText ? 890 : 820;
+  const hasContextualCard =
+    !isLastScene &&
+    !validStatText &&
+    (DOC_RULE_REGEX.test(scene.text) || CONTRAST_ALERT_REGEX.test(scene.text));
+
+  const subtitleTop = isLastScene
+    ? 760
+    : validStatText || hasContextualCard
+    ? 890
+    : 820;
 
   const ctaPop = spring({
     frame: Math.max(0, frame - 8),
@@ -230,6 +362,11 @@ const SceneView: React.FC<{
     config: { damping: 15, stiffness: 160, mass: 0.8 },
   });
   const ctaY = interpolate(ctaPop, [0, 1], [70, 0]);
+
+  const isEssentialTopic = ESSENTIAL_ITEM_REGEX.test(allScenesText);
+  const lastCtaLabel = isEssentialTopic
+    ? "🍁 프로필 링크에서 필수템·혜택 확인"
+    : "📌 설명란에서 체크리스트 확인 & 저장!";
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
@@ -252,7 +389,7 @@ const SceneView: React.FC<{
               width: "100%",
               height: "100%",
               objectFit: "cover",
-              transform: `scale(${mediaScale})`,
+              transform: `translateX(${mediaPanX}px) scale(${mediaScale})`,
             }}
           />
         ) : (
@@ -279,6 +416,10 @@ const SceneView: React.FC<{
 
       {!isLastScene && validStatText && (
         <AnimatedStatBadge rawText={validStatText} label={scene.statLabel} />
+      )}
+
+      {hasContextualCard && (
+        <ContextualMotionCard text={scene.text} index={index} />
       )}
 
       <div
@@ -343,7 +484,7 @@ const SceneView: React.FC<{
               boxShadow: "0 12px 32px rgba(0,0,0,0.55)",
             }}
           >
-            🍁 프로필 링크에서 필수템·혜택 확인
+            {lastCtaLabel}
           </div>
         </div>
       )}
@@ -355,6 +496,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
   const progress = Math.min(100, Math.max(0, (frame / durationInFrames) * 100));
+  const allScenesText = scenes.map((s) => s.text).join(" ");
 
   let currentStep = 1;
   let acc = 0;
@@ -384,6 +526,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({ topTitle, scenes }) => {
               scene={scene}
               index={index}
               totalScenes={scenes.length}
+              allScenesText={allScenesText}
             />
           </Series.Sequence>
         ))}
