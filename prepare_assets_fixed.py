@@ -1,0 +1,576 @@
+import asyncio
+import base64
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import urllib.parse
+import urllib.request
+import edge_tts
+
+os.makedirs("public", exist_ok=True)
+
+raw_payload = os.environ.get("PAYLOAD_JSON", "").strip()
+if raw_payload and raw_payload not in ("null", "{}"):
+    data = json.loads(raw_payload)
+else:
+    data = {
+        "top_title": "캐나다 연말 절세 팁",
+        "narration1": "12월 31일 지나면 8,000달러 한도가 증발합니다.",
+        "prompt1": "toronto skyline winter city",
+        "narration2": "TFSA 새 한도는 1월 1일부터 넣어야 벌금이 없어요.",
+        "prompt2": "budget calculator notebook desk",
+        "narration3": "무주택자라면 FHSA 계좌를 올해 꼭 열어 두세요.",
+        "prompt3": "modern suburban house front",
+        "narration4": "지금 CRA My Account에서 내 한도를 조회하세요.",
+        "prompt4": "person typing laptop desk",
+        "narration5": "나중에 헷갈리지 않게 저장해 두시고, 유용했다면 구독해 두세요!",
+        "prompt5": "notebook pen wooden desk",
+    }
+
+VOICE = "en-US-AvaMultilingualNeural"
+FPS = 30
+PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
+FREESOUND_API_KEY = os.environ.get("FREESOUND_API_KEY", "").strip()
+CF_ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
+CF_API_TOKEN = os.environ.get("CF_API_TOKEN", "").strip()
+CUSTOM_BGM_URLS = [
+    u.strip()
+    for u in os.environ.get("BGM_URLS", "").split(",")
+    if u.strip()
+]
+BGM_QUERIES = [
+    "lofi chill beat",
+    "calm acoustic background",
+    "soft ambient synth",
+]
+BGM_VOLUME = 1.0
+
+used_urls = set()
+used_queries = set()
+
+TERM_REPLACEMENTS = {
+    r"\bBTA\b": "BRITA",
+    r"브리타\s*정수기": "BRITA 정수기",
+    r"스테일리스": "스테인리스",
+    r"스테이리스": "스테인리스",
+    r"멀티텍": "멀티탭",
+    r"돼지콘": "돼지코",
+}
+
+TTS_PRONUNCIATION_MAP = {
+    r"Ontario\.ca": "온타리오 닷 씨에이",
+    r"\bOntario\b": "온타리오",
+    r"\bLTB\b": "엘티비",
+    r"\bIRCC\b": "아이알씨씨",
+    r"\bGCKey\b": "지씨키",
+    r"\bLMIA\b": "엘엠아이에이",
+    r"\bSIN\b": "신",
+    r"\bNOC\b": "엔오씨",
+    r"\bCRA\b": "씨알에이",
+    r"\bTFSA\b": "티에프에스에이",
+    r"\bFHSA\b": "에프에이치에스에이",
+    r"\bRRSP\b": "알알에스피",
+    r"\beSIM\b": "이심",
+    r"\bBRITA\b": "브리타",
+    r"스테인리스": "스테인리스",
+}
+
+BLOCKED_MEDIA_TERMS = [
+    "flag",
+    "flags",
+    "national flag",
+    "turkey",
+    "istanbul",
+    "beach",
+    "resort",
+    "island",
+    "wedding",
+    "couple",
+    "christmas",
+    "santa",
+    "casino",
+    "gambling",
+    "euro",
+    "banknote",
+    "coins",
+    "qr",
+]
+
+FALLBACK_QUERIES = [
+    "toronto city buildings skyline",
+    "passport document desk table",
+    "laptop office work desk",
+    "airport terminal building hall",
+    "modern house exterior street",
+]
+
+
+def normalize_text(text: str) -> str:
+    cleaned = text.strip()
+    for pattern, repl in TERM_REPLACEMENTS.items():
+        cleaned = re.sub(pattern, repl, cleaned, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", cleaned)
+
+
+def build_tts_text(display_text: str) -> str:
+    spoken = display_text
+    for pattern, repl in TTS_PRONUNCIATION_MAP.items():
+        spoken = re.sub(pattern, repl, spoken, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", spoken).strip()
+
+
+def infer_stat_label(text: str) -> str | None:
+    text_without_dates = re.sub(r"\d{1,2}월\s*\d{1,2}일", "", text)
+    if re.search(r"\d+(?:\.\d+)?\s*%", text_without_dates):
+        return "핵심 수치"
+    if re.search(r"한도|8,000|10억|1억", text_without_dates):
+        return "핵심 한도"
+    if re.search(r"110V|220V|볼트", text_without_dates, flags=re.IGNORECASE):
+        return "전압 기준"
+    if re.search(r"\$\s*\d|\d+\s*(?:달러|원|CAD|USD|KRW)", text_without_dates, flags=re.IGNORECASE):
+        return "핵심 금액"
+    return None
+
+
+def get_duration(file_path: str) -> float:
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        file_path,
+    ]
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    return float(result.stdout.strip())
+
+
+def download_file(url: str, save_path: str):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=60) as resp, open(save_path, "wb") as out:
+        out.write(resp.read())
+
+
+def is_irrelevant_media(url: str, tags: str) -> bool:
+    combined = f"{url} {tags}".lower()
+    return any(term in combined for term in BLOCKED_MEDIA_TERMS)
+
+
+def ensure_diverse_query(query: str, index: int) -> str:
+    clean_query = " ".join(re.sub(r"[^\w\s]", " ", query).split()[:4]).strip()
+    if not clean_query:
+        return FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
+    if clean_query.lower() not in used_queries:
+        used_queries.add(clean_query.lower())
+        return clean_query
+    fallback_tail = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)].split()[0]
+    diversified = f"{clean_query} {fallback_tail}".strip()
+    used_queries.add(diversified.lower())
+    return diversified
+
+
+def generate_cloudflare_flux_image(prompt: str, index: int) -> str | None:
+    if not CF_ACCOUNT_ID or not CF_API_TOKEN:
+        return None
+
+    api_url = (
+        f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
+        f"/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    )
+    enriched_prompt = (
+        f"{prompt}, clean modern background scene, vertical 9:16 framing, "
+        f"natural lighting, no text, no letters, no words, no signs, no watermarks, no people"
+    )
+    payload = json.dumps({
+        "prompt": enriched_prompt,
+        "steps": 4,
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        api_url,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {CF_API_TOKEN}",
+            "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0",
+        },
+        method="POST",
+    )
+    save_path = f"public/media_{index}.jpg"
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            res_json = json.loads(resp.read().decode("utf-8"))
+        b64_img = res_json.get("result", {}).get("image")
+        if b64_img:
+            with open(save_path, "wb") as f:
+                f.write(base64.b64decode(b64_img))
+            if os.path.exists(save_path) and os.path.getsize(save_path) > 5_000:
+                print(f"Cloudflare FLUX 폴백 이미지 생성 완료 ({index}): {prompt}")
+                return f"media_{index}.jpg"
+    except Exception as e:
+        print(f"Cloudflare FLUX 이미지 생성 실패 ({prompt}):", e)
+    return None
+
+
+def search_pixabay_photo(query: str) -> str | None:
+    if not PIXABAY_API_KEY:
+        return None
+    encoded = urllib.parse.quote(query)
+    img_api = (
+        f"https://pixabay.com/api/?key={PIXABAY_API_KEY}"
+        f"&q={encoded}&image_type=photo&orientation=vertical"
+        f"&order=popular&safesearch=true&per_page=15"
+    )
+    try:
+        req = urllib.request.Request(img_api, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            res_data = json.loads(resp.read().decode("utf-8"))
+            for hit in res_data.get("hits", []):
+                candidate = hit.get("largeImageURL") or hit.get("webformatURL")
+                tags = hit.get("tags", "")
+                if candidate and candidate not in used_urls and not is_irrelevant_media(candidate, tags):
+                    used_urls.add(candidate)
+                    return candidate
+    except Exception as e:
+        print(f"Pixabay 이미지 검색 실패 ({query}):", e)
+    return None
+
+
+def search_pixabay_video(query: str, min_duration: float) -> str | None:
+    if not PIXABAY_API_KEY:
+        return None
+    encoded = urllib.parse.quote(query)
+    video_api = (
+        f"https://pixabay.com/api/videos/?key={PIXABAY_API_KEY}"
+        f"&q={encoded}&safesearch=true&per_page=12"
+    )
+    try:
+        req = urllib.request.Request(video_api, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            res_data = json.loads(resp.read().decode("utf-8"))
+            for hit in res_data.get("hits", []):
+                if hit.get("duration", 0) < max(3, min_duration * 0.7):
+                    continue
+                tags = hit.get("tags", "")
+                if is_irrelevant_media("", tags):
+                    continue
+                videos = hit.get("videos", {})
+                for key in ("medium", "small", "tiny"):
+                    v = videos.get(key, {})
+                    url = v.get("url")
+                    w = v.get("width", 0)
+                    h = v.get("height", 0)
+                    if url and url not in used_urls and (h >= w * 0.8 or key in ("medium", "small")):
+                        used_urls.add(url)
+                        return url
+    except Exception as e:
+        print(f"Pixabay 영상 검색 실패 ({query}):", e)
+    return None
+
+
+def fetch_media(query: str, index: int, min_duration: float):
+    primary_query = ensure_diverse_query(query, index)
+    fallback_query = FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)]
+    queries_to_try = [primary_query]
+    if fallback_query.lower() != primary_query.lower():
+        queries_to_try.append(fallback_query)
+
+    for q in queries_to_try:
+        vid_url = search_pixabay_video(q, min_duration)
+        if vid_url:
+            save_path = f"public/media_{index}.mp4"
+            download_file(vid_url, save_path)
+            return "video", f"media_{index}.mp4"
+
+    for q in queries_to_try:
+        img_url = search_pixabay_photo(q)
+        if img_url:
+            save_path = f"public/media_{index}.jpg"
+            download_file(img_url, save_path)
+            return "image", f"media_{index}.jpg"
+
+    ai_img = generate_cloudflare_flux_image(primary_query, index)
+    if ai_img:
+        return "image", ai_img
+
+    fallback_url = f"https://picsum.photos/1080/1920?random={index}"
+    save_path = f"public/media_{index}.jpg"
+    download_file(fallback_url, save_path)
+    return "image", f"media_{index}.jpg"
+
+
+def fetch_freesound_bgm(save_path: str) -> bool:
+    if not FREESOUND_API_KEY:
+        return False
+    query = random.choice(BGM_QUERIES)
+    encoded = urllib.parse.quote(query)
+    api_url = (
+        f"https://freesound.org/apiv2/search/"
+        f"?query={encoded}&filter=duration:[20%20TO%20300]"
+        f"&fields=id,name,duration,previews,license&page_size=15&token={FREESOUND_API_KEY}"
+    )
+    try:
+        req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        results = payload.get("results", [])
+        random.shuffle(results)
+        for item in results:
+            if float(item.get("duration", 0)) < 20:
+                continue
+            previews = item.get("previews", {})
+            mp3_url = previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3")
+            if mp3_url:
+                download_file(mp3_url, save_path)
+                if os.path.exists(save_path) and os.path.getsize(save_path) > 10_000:
+                    print(
+                        f"Freesound BGM 다운로드 완료 ({query}): "
+                        f"{item.get('name')} [{item.get('license', 'unknown')}]"
+                    )
+                    return True
+    except Exception as e:
+        print(f"Freesound BGM 검색/다운로드 실패 ({query}):", e)
+    return False
+
+
+def fetch_url_bgm(save_path: str) -> bool:
+    urls = CUSTOM_BGM_URLS[:]
+    random.shuffle(urls)
+    for url in urls:
+        try:
+            download_file(url, save_path)
+            if os.path.exists(save_path) and os.path.getsize(save_path) > 10_000:
+                print("커스텀 URL BGM 다운로드 완료:", url)
+                return True
+        except Exception as e:
+            print("커스텀 URL BGM 다운로드 실패:", url, e)
+    return False
+
+
+def prepare_auto_bgm(total_duration_sec: float, output_path: str = "public/bgm.mp3", volume: float = BGM_VOLUME):
+    raw_bgm_path = "/tmp/raw_bgm.mp3"
+    downloaded = fetch_freesound_bgm(raw_bgm_path) or fetch_url_bgm(raw_bgm_path)
+
+    source_input = raw_bgm_path if downloaded else (output_path if os.path.exists(output_path) else None)
+    if not source_input:
+        print("사용 가능한 BGM 소스가 없어 BGM 준비를 건너뜁니다.")
+        return
+
+    mixed_tmp = "/tmp/mixed_bgm.mp3"
+    fade_out_start = max(0.0, total_duration_sec - 1.0)
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-stream_loop",
+        "-1",
+        "-i",
+        source_input,
+        "-t",
+        f"{total_duration_sec:.2f}",
+        "-af",
+        f"volume={volume},afade=t=in:st=0:d=0.5,afade=t=out:st={fade_out_start:.2f}:d=1.0",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        "-b:a",
+        "192k",
+        mixed_tmp,
+    ]
+    subprocess.run(cmd, check=True)
+    shutil.move(mixed_tmp, output_path)
+    print(f"BGM 준비 완료 (volume={volume}, duration={total_duration_sec:.2f}s) -> {output_path}")
+
+
+def generate_pop_sfx(sfx_path: str = "/tmp/sfx_pop.wav"):
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=520:duration=0.06",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=780:duration=0.06",
+        "-filter_complex",
+        "[0:a]afade=t=in:st=0:d=0.01,afade=t=out:st=0.03:d=0.03,volume=0.14[a0];"
+        "[1:a]afade=t=in:st=0:d=0.01,afade=t=out:st=0.03:d=0.03,volume=0.14[a1];"
+        "[a0][a1]concat=n=2:v=0:a=1[out]",
+        "-map",
+        "[out]",
+        sfx_path,
+    ]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    return sfx_path
+
+
+def mix_scene_transition_sfx(scenes: list[dict], output_sfx_track: str = "public/sfx_track.mp3") -> bool:
+    if len(scenes) < 2:
+        return False
+    pop_path = generate_pop_sfx()
+    total_sec = sum(s["durationInFrames"] for s in scenes) / FPS
+
+    delays_ms = []
+    acc_ms = 0
+    for idx, s in enumerate(scenes):
+        if idx > 0:
+            delays_ms.append(max(0, acc_ms))
+        acc_ms += int(round((s["durationInFrames"] / FPS) * 1000))
+
+    filter_parts = [f"aevalsrc=0:d={total_sec:.3f}[base]"]
+    mix_inputs = ["[base]"]
+    for i, delay in enumerate(delays_ms):
+        label = f"sfx{i}"
+        filter_parts.append(
+            f"amovie={pop_path},adelay={delay}|{delay},volume=0.65[{label}]"
+        )
+        mix_inputs.append(f"[{label}]")
+
+    filter_parts.append(
+        f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:normalize=0[aout]"
+    )
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-filter_complex",
+        ";".join(filter_parts),
+        "-map",
+        "[aout]",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        "-b:a",
+        "192k",
+        output_sfx_track,
+    ]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    print(f"장면 전환 SFX 트랙 생성 완료 ({len(delays_ms)}개 전환) -> {output_sfx_track}")
+    return os.path.exists(output_sfx_track)
+
+
+def build_fallback_cues(text: str, duration_frames: int):
+    chunks = [c.strip() for c in re.split(r"(?<=[.!?,])\s+", text) if c.strip()]
+    if not chunks:
+        chunks = [text]
+    total_chars = sum(len(c) for c in chunks) or 1
+    cues = []
+    acc = 0
+    for idx, c in enumerate(chunks):
+        seg = int((len(c) / total_chars) * duration_frames)
+        end = duration_frames if idx == len(chunks) - 1 else min(duration_frames, acc + seg)
+        cues.append({"text": c, "startFrame": acc, "endFrame": max(acc + 1, end)})
+        acc = end
+    return cues
+
+
+async def generate_audio_and_cues(text: str, audio_path: str, tail_padding_sec: float = 0.15):
+    communicate = edge_tts.Communicate(text, VOICE, rate="+12%")
+    words = []
+
+    with open(audio_path, "wb") as f:
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                f.write(chunk["data"])
+            elif chunk["type"] == "WordBoundary":
+                start_sec = chunk["offset"] / 10_000_000
+                dur_sec = chunk["duration"] / 10_000_000
+                words.append({
+                    "text": chunk["text"],
+                    "start": start_sec,
+                    "end": start_sec + dur_sec,
+                })
+
+    duration_sec = get_duration(audio_path) + tail_padding_sec
+    duration_frames = max(int(duration_sec * FPS), 1)
+
+    if not words:
+        return duration_sec, duration_frames, build_fallback_cues(text, duration_frames)
+
+    cues = []
+    buf_words = []
+    buf_start = words[0]["start"]
+
+    for w in words:
+        if not buf_words:
+            buf_start = w["start"]
+        buf_words.append(w["text"])
+        joined = " ".join(buf_words)
+        ends_punct = bool(re.search(r"[.!?]$", w["text"]))
+
+        if ends_punct or len(joined) >= 10 or len(buf_words) >= 3:
+            cues.append({
+                "text": joined,
+                "startFrame": int(buf_start * FPS),
+                "endFrame": max(int(w["end"] * FPS), int(buf_start * FPS) + 1),
+            })
+            buf_words = []
+
+    if buf_words:
+        cues.append({
+            "text": " ".join(buf_words),
+            "startFrame": int(buf_start * FPS),
+            "endFrame": duration_frames,
+        })
+
+    for idx in range(len(cues) - 1):
+        cues[idx]["endFrame"] = max(cues[idx]["endFrame"], cues[idx + 1]["startFrame"])
+    cues[-1]["endFrame"] = duration_frames
+
+    return duration_sec, duration_frames, cues
+
+
+async def main():
+    scenes = []
+    script = data.get("script", data)
+    for i in range(1, 6):
+        raw_text = script.get(f"narration{i}", "").strip()
+        text = normalize_text(raw_text)
+        spoken_text = build_tts_text(text)
+        prompt = script.get(f"prompt{i}", "").strip()
+        if not text:
+            continue
+
+        tail_pad = 0.35 if i == 5 else 0.15
+        audio_path = f"public/audio_{i}.mp3"
+        duration_sec, duration_frames, cues = await generate_audio_and_cues(
+            spoken_text,
+            audio_path,
+            tail_padding_sec=tail_pad,
+        )
+
+        media_type, media_file = fetch_media(prompt, i, duration_sec)
+
+        scenes.append({
+            "text": text,
+            "audioFile": f"audio_{i}.mp3",
+            "mediaType": media_type,
+            "mediaFile": media_file,
+            "durationInFrames": duration_frames,
+            "cues": cues,
+            "statLabel": infer_stat_label(text),
+        })
+
+    total_frames = sum(s["durationInFrames"] for s in scenes)
+    total_duration_sec = max(total_frames / FPS, 1.0)
+    prepare_auto_bgm(total_duration_sec, output_path="public/bgm.mp3", volume=BGM_VOLUME)
+    mix_scene_transition_sfx(scenes, output_sfx_track="public/sfx_track.mp3")
+
+    props = {
+        "topTitle": normalize_text(data.get("top_title", "오늘의 핵심 정보")),
+        "scenes": scenes,
+    }
+    with open("public/props.json", "w", encoding="utf-8") as f:
+        json.dump(props, f, ensure_ascii=False, indent=2)
+    print("에셋 생성 완료:", len(scenes), "개 장면")
+
+
+asyncio.run(main())
