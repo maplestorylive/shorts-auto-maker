@@ -40,10 +40,11 @@ type UiOverlayMode =
   | "none"
   | "uncheck_training"
   | "allow_once_toggle"
-  | "price_alert_toggle";
+  | "price_alert_toggle"
+  | "bank_link_off_toggle";
 
 const HIGHLIGHT_REGEX =
-  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
+  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|차단|해지|CJA7O6|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
 
 const STAT_MATCH_REGEX =
   /(\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%|\d+\s*V)/i;
@@ -53,26 +54,30 @@ const DATE_ONLY_REGEX = /^\d{1,2}월\s*\d{1,2}일$/;
 const ESSENTIAL_ITEM_REGEX =
   /(보조배터리|돼지코|멀티탭|정수기|브리타|가습기|스테인리스|송금|Wise|와이즈|유심|eSIM)/i;
 
+const BANK_LINK_OFF_REGEX =
+  /(은행\s*연동|계좌\s*연동|연동\s*피하|연동\s*해제|연동\s*끄|연동을\s*피하|연동을\s*끄)/i;
+
 const PRICE_ALERT_TOGGLE_REGEX =
   /(가격\s*하락|하락\s*알림|세일\s*알림|가격\s*알림|알림)/i;
-
-const UNCHECK_UI_REGEX =
-  /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄는)/i;
 
 const ALLOW_ONCE_TOGGLE_REGEX =
   /(한\s*번만\s*허용|한번만\s*허용|결제\s*승인|승인\s*방식|토글|권한\s*설정)/i;
 
-const detectUiOverlayMode = (text: string): UiOverlayMode => {
-  if (PRICE_ALERT_TOGGLE_REGEX.test(text)) {
-    return "price_alert_toggle";
-  }
-  if (ALLOW_ONCE_TOGGLE_REGEX.test(text)) {
-    return "allow_once_toggle";
-  }
-  if (UNCHECK_UI_REGEX.test(text)) {
-    return "uncheck_training";
-  }
-  return "none";
+const UNCHECK_UI_REGEX =
+  /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄는)/i;
+
+const detectUiOverlayMode = (cueText: string, sceneText: string): UiOverlayMode => {
+  const matchFromSource = (src: string): UiOverlayMode => {
+    if (BANK_LINK_OFF_REGEX.test(src)) return "bank_link_off_toggle";
+    if (PRICE_ALERT_TOGGLE_REGEX.test(src)) return "price_alert_toggle";
+    if (ALLOW_ONCE_TOGGLE_REGEX.test(src)) return "allow_once_toggle";
+    if (UNCHECK_UI_REGEX.test(src)) return "uncheck_training";
+    return "none";
+  };
+
+  const cueMode = matchFromSource(cueText);
+  if (cueMode !== "none") return cueMode;
+  return matchFromSource(sceneText);
 };
 
 const splitToMaxTwoLines = (raw: string, maxCharsPerLine = 15): string[] => {
@@ -140,12 +145,12 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
   const { fps } = useVideoConfig();
 
   const cardEnter = spring({
-    frame: Math.max(0, frame - 4),
+    frame: Math.max(0, frame - 3),
     fps,
-    config: { damping: 16, stiffness: 185, mass: 0.7 },
+    config: { damping: 16, stiffness: 190, mass: 0.7 },
   });
 
-  const actionProgress = interpolate(frame, [14, 30], [0, 1], {
+  const actionProgress = interpolate(frame, [10, 24], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -153,16 +158,27 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
 
   const isUncheck = mode === "uncheck_training";
   const isPriceAlert = mode === "price_alert_toggle";
-  const checkOpacity = isUncheck ? 1 - easedAction : 0;
-  const toggleKnobX = easedAction * 62;
+  const isBankLinkOff = mode === "bank_link_off_toggle";
 
-  const headerLabel = isPriceAlert
+  const checkOpacity = isUncheck ? 1 - easedAction : 0;
+  const toggleKnobX = isBankLinkOff
+    ? (1 - easedAction) * 62
+    : easedAction * 62;
+  const isToggleActive = isBankLinkOff ? easedAction <= 0.5 : easedAction > 0.5;
+
+  const headerLabel = isBankLinkOff
+    ? "보안 · 금융 계좌 연동"
+    : isPriceAlert
     ? "세일 · 가격 알림 설정"
     : isUncheck
     ? "설정 · 데이터 학습 관리"
     : "결제 승인 방식 설정";
 
-  const statusLabel = isPriceAlert
+  const statusLabel = isBankLinkOff
+    ? easedAction > 0.5
+      ? "연동 차단됨 (OFF)"
+      : "연동 끄는 중..."
+    : isPriceAlert
     ? easedAction > 0.5
       ? "알림 켜짐 (ON)"
       : "알림 켜는 중..."
@@ -174,7 +190,11 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
     ? "한 번만 허용 선택"
     : "토글 변경 중...";
 
-  const statusColor = isPriceAlert
+  const statusColor = isBankLinkOff
+    ? easedAction > 0.5
+      ? "#86EFAC"
+      : "#FCA5A5"
+    : isPriceAlert
     ? easedAction > 0.5
       ? "#F4D03F"
       : "#94A3B8"
@@ -186,13 +206,17 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
     ? "#F4D03F"
     : "#94A3B8";
 
-  const titleLabel = isPriceAlert
+  const titleLabel = isBankLinkOff
+    ? "은행 계좌 자동 연동"
+    : isPriceAlert
     ? "가격 하락 알림 받기"
     : isUncheck
     ? "모델 학습 옵션 사용"
     : "한 번만 허용";
 
-  const descLabel = isPriceAlert
+  const descLabel = isBankLinkOff
+    ? "AI 차단 정책 보호를 위해 계좌 연동 해제"
+    : isPriceAlert
     ? "관심 상품 세일·가격 인하 시 즉시 알림"
     : isUncheck
     ? "네모 체크박스를 꺼서 데이터 학습 차단"
@@ -202,18 +226,18 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
     <div
       style={{
         position: "absolute",
-        top: 520,
+        top: 475,
         left: 0,
         width: "100%",
         display: "flex",
         justifyContent: "center",
-        padding: "0 68px",
+        padding: "0 72px",
         boxSizing: "border-box",
         zIndex: 4,
-        transform: `translateY(${interpolate(cardEnter, [0, 1], [24, 0])}px) scale(${interpolate(
+        transform: `translateY(${interpolate(cardEnter, [0, 1], [22, 0])}px) scale(${interpolate(
           cardEnter,
           [0, 1],
-          [0.94, 1]
+          [0.95, 1]
         )})`,
         opacity: cardEnter,
       }}
@@ -221,12 +245,12 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
       <div
         style={{
           width: "100%",
-          maxWidth: 880,
-          backgroundColor: "rgba(15, 23, 42, 0.95)",
-          border: "2px solid rgba(244, 208, 63, 0.85)",
+          maxWidth: 840,
+          backgroundColor: "rgba(15, 23, 42, 0.96)",
+          border: "2px solid rgba(244, 208, 63, 0.88)",
           borderRadius: 24,
-          padding: "28px 32px",
-          boxShadow: "0 18px 40px rgba(0, 0, 0, 0.55)",
+          padding: "26px 30px",
+          boxShadow: "0 18px 40px rgba(0, 0, 0, 0.58)",
           fontFamily,
           color: "#FFFFFF",
         }}
@@ -236,12 +260,12 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            marginBottom: 18,
+            marginBottom: 16,
           }}
         >
           <span
             style={{
-              fontSize: 22,
+              fontSize: 21,
               fontWeight: 800,
               color: "#F4D03F",
               letterSpacing: "0.5px",
@@ -267,15 +291,15 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
             justifyContent: "space-between",
             backgroundColor: "rgba(30, 41, 59, 0.95)",
             borderRadius: 18,
-            padding: "22px 24px",
+            padding: "20px 24px",
             border: "1px solid rgba(148, 163, 184, 0.25)",
           }}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ fontSize: 32, fontWeight: 800, color: "#F8FAFC" }}>
+            <div style={{ fontSize: 30, fontWeight: 800, color: "#F8FAFC" }}>
               {titleLabel}
             </div>
-            <div style={{ fontSize: 22, fontWeight: 500, color: "#CBD5E1" }}>
+            <div style={{ fontSize: 21, fontWeight: 500, color: "#CBD5E1" }}>
               {descLabel}
             </div>
           </div>
@@ -315,8 +339,9 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
                 borderRadius: 999,
                 padding: 5,
                 boxSizing: "border-box",
-                backgroundColor:
-                  easedAction > 0.5 ? "#F4D03F" : "rgba(100, 116, 139, 0.7)",
+                backgroundColor: isToggleActive
+                  ? "#F4D03F"
+                  : "rgba(100, 116, 139, 0.7)",
                 display: "flex",
                 alignItems: "center",
                 flexShrink: 0,
@@ -327,7 +352,7 @@ const UiActionOverlay: React.FC<{ mode: Exclude<UiOverlayMode, "none"> }> = ({
                   width: 54,
                   height: 54,
                   borderRadius: "50%",
-                  backgroundColor: easedAction > 0.5 ? "#0F172A" : "#FFFFFF",
+                  backgroundColor: isToggleActive ? "#0F172A" : "#FFFFFF",
                   transform: `translateX(${toggleKnobX}px)`,
                   boxShadow: "0 4px 10px rgba(0,0,0,0.35)",
                 }}
@@ -492,7 +517,7 @@ const SceneView: React.FC<{
   const textOpacity = interpolate(pop, [0, 1], [0.45, 1]);
   const textY = interpolate(pop, [0, 1], [10, 0]);
 
-  const uiMode = detectUiOverlayMode(`${scene.text} ${activeCue.text}`);
+  const uiMode = detectUiOverlayMode(activeCue.text, scene.text);
 
   const rawStatMatch = scene.text.match(STAT_MATCH_REGEX);
   const validStatText =
@@ -517,8 +542,8 @@ const SceneView: React.FC<{
 
   const isEssentialTopic = ESSENTIAL_ITEM_REGEX.test(allScenesText);
   const lastCtaLabel = isEssentialTopic
-    ? "🍁 프로필 링크에서 필수템·혜택 확인"
-    : "📌 설명란에서 체크리스트 확인 & 저장";
+    ? "🍁 프로필 링크(litt.ly/maplestory_live) 확인"
+    : "✨ 프로필 링크(litt.ly/maplestory_live) · CJA7O6";
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
@@ -626,9 +651,9 @@ const SceneView: React.FC<{
               fontFamily,
               backgroundColor: "#F4D03F",
               color: "#111111",
-              fontSize: 34,
+              fontSize: 32,
               fontWeight: 900,
-              padding: "16px 34px",
+              padding: "16px 32px",
               borderRadius: 999,
               textAlign: "center",
               boxShadow: "0 10px 26px rgba(0,0,0,0.5)",
