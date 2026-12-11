@@ -192,6 +192,19 @@ def ensure_diverse_query(query: str, index: int) -> str:
     return diversified
 
 
+def get_context_keywords(narration: str) -> list[str]:
+    matched = []
+    if re.search(r"비자|유학|쿼터|발표|연장|입학|PAL|이민|정착|서류|컬리지|대학", narration, flags=re.IGNORECASE):
+        matched.extend(["university campus", "study desk", "city building", "document notebook"])
+    if re.search(r"알림|세일|가격|구독|해지|결제|카드|계좌|은행", narration):
+        matched.extend(["smartphone screen", "credit card", "finance desk"])
+    if re.search(r"설정|옵션|보안|잠금|권한|토큰|초대코드", narration):
+        matched.extend(["laptop desk", "digital tablet", "modern workspace"])
+    if re.search(r"장보기|마트|식료품", narration):
+        matched.extend(["grocery store", "shopping basket"])
+    return matched
+
+
 def build_pixabay_fallback_queries(query: str, narration: str, index: int) -> list[str]:
     if index == 5:
         return [
@@ -202,8 +215,10 @@ def build_pixabay_fallback_queries(query: str, narration: str, index: int) -> li
         ]
 
     candidates = []
-    words = [w for w in re.sub(r"[^\w\s]", " ", query).lower().split() if len(w) > 1]
+    context_kw = get_context_keywords(narration)
+    candidates.extend(context_kw)
 
+    words = [w for w in re.sub(r"[^\w\s]", " ", query).lower().split() if len(w) > 1]
     if query.strip():
         candidates.append(query.strip())
     if len(words) >= 2:
@@ -212,13 +227,6 @@ def build_pixabay_fallback_queries(query: str, narration: str, index: int) -> li
     for w in words:
         if w not in ("vertical", "image", "photo", "screen", "view"):
             candidates.append(w)
-
-    if re.search(r"알림|세일|가격|구독|해지|결제|카드|계좌|은행", narration):
-        candidates.extend(["smartphone screen", "credit card", "finance desk"])
-    elif re.search(r"설정|옵션|보안|잠금|권한|토큰|초대코드", narration):
-        candidates.extend(["laptop desk", "digital tablet", "modern workspace"])
-    elif re.search(r"장보기|마트|식료품", narration):
-        candidates.extend(["grocery store", "shopping basket"])
 
     candidates.append(FALLBACK_QUERIES[(index - 1) % len(FALLBACK_QUERIES)])
 
@@ -241,6 +249,8 @@ def build_tailored_visual_prompt(query: str, narration: str, index: int) -> str:
         )
 
     scene_hints = []
+    if re.search(r"비자|유학|쿼터|발표|연장|입학|PAL|이민|정착|서류|컬리지|대학", narration, flags=re.IGNORECASE):
+        scene_hints.append("university campus building and study desk with notebook")
     if re.search(r"장보기|마트|식료품|카트|장바구니|로블로", narration):
         scene_hints.append(
             "bright supermarket produce aisle with fresh vegetables"
