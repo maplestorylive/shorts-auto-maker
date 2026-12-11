@@ -169,6 +169,14 @@ def ensure_diverse_query(query: str, index: int) -> str:
 
 
 def build_pixabay_fallback_queries(query: str, narration: str, index: int) -> list[str]:
+    if index == 5:
+        return [
+            "city street buildings",
+            "notebook pen wooden desk",
+            "city street",
+            "minimal desk",
+        ]
+
     candidates = []
     words = [w for w in re.sub(r"[^\w\s]", " ", query).lower().split() if len(w) > 1]
 
@@ -201,6 +209,13 @@ def build_pixabay_fallback_queries(query: str, narration: str, index: int) -> li
 
 
 def build_tailored_visual_prompt(query: str, narration: str, index: int) -> str:
+    if index == 5:
+        return (
+            "city street buildings, notebook pen wooden desk, calm monochrome and neutral "
+            "editorial photography, vertical 9:16 framing, soft natural light, clean composition, "
+            "no text, no letters, no watermarks"
+        )
+
     scene_hints = []
     if re.search(r"장보기|마트|식료품|카트|장바구니|로블로", narration):
         scene_hints.append(
