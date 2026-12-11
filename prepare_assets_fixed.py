@@ -86,6 +86,12 @@ BLOCKED_MEDIA_TERMS = [
     "casino",
     "gambling",
     "qr",
+    "bokeh",
+    "sparkle",
+    "glitter",
+    "abstract",
+    "neon",
+    "particle",
 ]
 
 FALLBACK_QUERIES = [
@@ -148,6 +154,24 @@ def download_file(url: str, save_path: str) -> bool:
     except Exception as e:
         print(f"파일 다운로드 실패 ({url}):", e)
         return False
+
+
+def create_clean_slate_fallback(save_path: str) -> bool:
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=0x111827:s=1080x1920:d=1",
+        "-vf",
+        "geq=r='17+10*(Y/H)':g='24+12*(Y/H)':b='39+16*(Y/H)'",
+        "-frames:v",
+        "1",
+        save_path,
+    ]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    return os.path.exists(save_path) and os.path.getsize(save_path) > 5_000
 
 
 def is_irrelevant_media(url: str, tags: str) -> bool:
@@ -213,7 +237,7 @@ def build_tailored_visual_prompt(query: str, narration: str, index: int) -> str:
         return (
             "city street buildings, notebook pen wooden desk, calm monochrome and neutral "
             "editorial photography, vertical 9:16 framing, soft natural light, clean composition, "
-            "no text, no letters, no watermarks"
+            "no blue glow, no bokeh, no sparkles, no text, no letters, no watermarks"
         )
 
     scene_hints = []
@@ -292,13 +316,18 @@ def generate_cloudflare_flux_image(
     return None
 
 
-def search_pixabay_photo(query: str, allow_reuse: bool = False) -> str | None:
+def search_pixabay_photo(
+    query: str,
+    allow_reuse: bool = False,
+    ignore_orientation: bool = False,
+) -> str | None:
     if not PIXABAY_API_KEY:
         return None
     encoded = urllib.parse.quote(query)
+    orientation_param = "" if ignore_orientation else "&orientation=vertical"
     img_api = (
         f"https://pixabay.com/api/?key={PIXABAY_API_KEY}"
-        f"&q={encoded}&image_type=photo&orientation=vertical"
+        f"&q={encoded}&image_type=photo{orientation_param}"
         f"&order=popular&safesearch=true&per_page=15"
     )
     try:
@@ -365,17 +394,27 @@ def search_pixabay_best_fallback(query: str, min_duration: float, index: int, na
                     return "video", f"media_{index}.mp4"
 
         for q in fallback_queries:
-            img_url = search_pixabay_photo(q, allow_reuse=reuse_flag)
+            img_url = search_pixabay_photo(q, allow_reuse=reuse_flag, ignore_orientation=False)
             if img_url:
                 save_path = f"public/media_{index}.jpg"
                 if download_file(img_url, save_path):
-                    print(f"FLUX 실패 -> Pixabay 사진 폴백 확보 ({index}): {q}")
+                    print(f"FLUX 실패 -> Pixabay 세로 사진 폴백 확보 ({index}): {q}")
                     return "image", f"media_{index}.jpg"
+
+    for q in fallback_queries:
+        img_url = search_pixabay_photo(q, allow_reuse=True, ignore_orientation=True)
+        if img_url:
+            save_path = f"public/media_{index}.jpg"
+            if download_file(img_url, save_path):
+                print(f"FLUX 실패 -> Pixabay 일반 사진 폴백 확보 ({index}): {q}")
+                return "image", f"media_{index}.jpg"
 
     return None
 
 
-def should_prefer_generated_image(query: str, narration: str) -> bool:
+def should_prefer_generated_image(query: str, narration: str, index: int = 0) -> bool:
+    if index == 5:
+        return True
     combined = f"{query} {narration}".lower()
     return any(
         k in combined
@@ -389,7 +428,7 @@ def should_prefer_generated_image(query: str, narration: str) -> bool:
 def fetch_media(query: str, index: int, min_duration: float, narration: str = ""):
     primary_query = ensure_diverse_query(query, index)
 
-    if should_prefer_generated_image(primary_query, narration):
+    if should_prefer_generated_image(primary_query, narration, index=index):
         ai_img = generate_cloudflare_flux_image(primary_query, index, narration=narration)
         if ai_img:
             return "image", ai_img
@@ -417,9 +456,9 @@ def fetch_media(query: str, index: int, min_duration: float, narration: str = ""
     if pixabay_hit:
         return pixabay_hit
 
-    fallback_url = f"https://picsum.photos/1080/1920?random={index}"
     save_path = f"public/media_{index}.jpg"
-    download_file(fallback_url, save_path)
+    create_clean_slate_fallback(save_path)
+    print(f"단색 슬레이트 폴백 생성 완료 ({index}): {save_path}")
     return "image", f"media_{index}.jpg"
 
 
