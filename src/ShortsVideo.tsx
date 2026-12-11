@@ -67,10 +67,13 @@ const SUBSCRIPTION_CANCEL_REGEX =
   /(안\s*쓰는\s*구독|구독\s*해지|해지해\s*줘|구독\s*취소|자동결제\s*해지|승인\s*후\s*해지|해지해\s*줍니다)/i;
 
 const BANK_LINK_OFF_REGEX =
-  /(은행|계좌|연동\s*피하|연동\s*해제|연동\s*끄|연동을\s*피하|연동을\s*끄|연동은\s*피하|AI를\s*차단)/i;
+  /(은행.*연동|계좌.*연동|연동\s*피하|연동\s*해제|연동\s*끄|연동을\s*피하|연동을\s*끄|연동은\s*피하)/i;
+
+const BANK_BLOCK_ONLY_REGEX =
+  /(은행.*차단|AI를\s*차단|차단\s*중)/i;
 
 const PRICE_ALERT_TOGGLE_REGEX =
-  /(가격.*하락|하락.*알림|세일.*알림|가격.*알림|알림도|알림을)/i;
+  /(가격.*하락|하락.*알림|세일.*알림|가격.*알림|알림도\s*보|알림을\s*보)/i;
 
 const ALLOW_ONCE_TOGGLE_REGEX =
   /(한\s*번만\s*허용|한번만\s*허용|결제\s*승인|승인\s*방식|권한\s*설정)/i;
@@ -97,22 +100,27 @@ const getStatePulse = (localFrame: number, triggerFrame: number): number => {
 
 const resolveCueUiState = (
   cueText: string,
-  sceneText: string,
-  sceneIndex: number,
-  cueIndex: number,
+  _sceneText: string,
+  _sceneIndex: number,
+  _cueIndex: number,
   cueProgress: number
 ): { mode: UiOverlayMode; phaseFrameOffset: number } => {
-  const hasBank = BANK_LINK_OFF_REGEX.test(cueText);
+  const hasBankLink = BANK_LINK_OFF_REGEX.test(cueText);
+  const hasBankBlockOnly = BANK_BLOCK_ONLY_REGEX.test(cueText) && !hasBankLink;
   const hasAllowOnce = ALLOW_ONCE_TOGGLE_REGEX.test(cueText);
   const hasTraining = UNCHECK_UI_REGEX.test(cueText);
   const hasSubCancel = SUBSCRIPTION_CANCEL_REGEX.test(cueText);
   const hasPriceAlert = PRICE_ALERT_TOGGLE_REGEX.test(cueText);
 
-  if (hasBank && hasTraining) {
+  if (hasBankBlockOnly && !hasTraining && !hasAllowOnce) {
+    return { mode: "none", phaseFrameOffset: 0 };
+  }
+
+  if (hasBankLink && hasTraining) {
     return { mode: "security_privacy_bundle", phaseFrameOffset: 0 };
   }
 
-  if (hasBank && hasAllowOnce) {
+  if (hasBankLink && hasAllowOnce) {
     return cueProgress < 0.52
       ? { mode: "bank_link_off_toggle", phaseFrameOffset: 0 }
       : { mode: "allow_once_toggle", phaseFrameOffset: 1 };
@@ -124,24 +132,11 @@ const resolveCueUiState = (
       : { mode: "price_alert_toggle", phaseFrameOffset: 1 };
   }
 
-  if (hasBank) return { mode: "bank_link_off_toggle", phaseFrameOffset: 0 };
+  if (hasBankLink) return { mode: "bank_link_off_toggle", phaseFrameOffset: 0 };
   if (hasAllowOnce) return { mode: "allow_once_toggle", phaseFrameOffset: 0 };
   if (hasTraining) return { mode: "uncheck_training", phaseFrameOffset: 0 };
   if (hasSubCancel) return { mode: "cancel_subscription", phaseFrameOffset: 0 };
   if (hasPriceAlert) return { mode: "price_alert_toggle", phaseFrameOffset: 0 };
-
-  if (
-    sceneIndex === 2 &&
-    cueIndex > 0 &&
-    !hasSubCancel &&
-    (PRICE_ALERT_TOGGLE_REGEX.test(sceneText) || /알림|하락|세일/.test(cueText))
-  ) {
-    return { mode: "price_alert_toggle", phaseFrameOffset: 0 };
-  }
-
-  if (sceneIndex === 3 && (BANK_LINK_OFF_REGEX.test(sceneText) || UNCHECK_UI_REGEX.test(sceneText))) {
-    return { mode: "security_privacy_bundle", phaseFrameOffset: 0 };
-  }
 
   return { mode: "none", phaseFrameOffset: 0 };
 };
