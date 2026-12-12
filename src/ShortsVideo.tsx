@@ -47,7 +47,7 @@ type UiOverlayMode =
   | "bank_link_off_toggle";
 
 const HIGHLIGHT_REGEX =
-  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|차단|해지|한\s*번만\s*허용|CJA7O6|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
+  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|차단|해지|한\s*번만\s*허용|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
 
 const STAT_MATCH_REGEX =
   /(\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%|\d+\s*V)/i;
@@ -930,7 +930,7 @@ const SceneView: React.FC<{
   const isEssentialTopic = ESSENTIAL_ITEM_REGEX.test(allScenesText);
   const lastCtaLabel = isEssentialTopic
     ? "🍁 프로필 링크(litt.ly/maplestory_live) 확인"
-    : "✨ 프로필 링크(litt.ly/maplestory_live) · CJA7O6";
+    : "✨ 프로필 링크(litt.ly/maplestory_live) 확인";
 
   const displaySubtitleText = cleanCueSubtitleText(activeCue.text);
   const subtitleFontSize = displaySubtitleText.length > 32 ? 46 : 52;
