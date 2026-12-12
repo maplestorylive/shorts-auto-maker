@@ -45,7 +45,7 @@ jobs:
         run: python prepare_assets_fixed.py
 
       - name: Render Video with Remotion
-        run: npx remotion render src/index.ts ShortsVideo out/video.mp4 --props=./public/props.json
+        run: npx remotion render src/index.ts ShortsVideo out/video.mp4 --props=./public/props.json --crf 23
 
       - name: Mix BGM & SFX with ffmpeg
         if: hashFiles('public/bgm.mp3') != '' || hashFiles('public/sfx_track.mp3') != ''
