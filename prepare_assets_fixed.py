@@ -27,7 +27,7 @@ else:
         "prompt3": "modern suburban house front",
         "narration4": "지금 CRA My Account에서 내 한도를 조회하세요.",
         "prompt4": "person typing laptop desk",
-        "narration5": "나중에 헷갈리지 않게 저장해 두시고, 유용했다면 구독해 두세요!",
+        "narration5": "더 많은 캐나다 꿀팁은 프로필 링크와 본문을 확인해주세요.",
         "prompt5": "notebook pen wooden desk",
     }
 
@@ -66,6 +66,9 @@ TTS_PRONUNCIATION_MAP = {
     r"\bOntario\b": "온타리오",
     r"\bLTB\b": "엘티비",
     r"\bIRCC\b": "아이알씨씨",
+    r"\bCRS\b": "씨알에스",
+    r"\bCEC\b": "씨이씨",
+    r"\bPR\b": "피알",
     r"\bGCKey\b": "지씨키",
     r"\bLMIA\b": "엘엠아이에이",
     r"\bSIN\b": "신",
@@ -142,7 +145,11 @@ def get_duration(file_path: str) -> float:
         file_path,
     ]
     result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    return float(result.stdout.strip())
+    try:
+        val = float(result.stdout.strip())
+        return val if val > 0 else 2.0
+    except Exception:
+        return 2.0
 
 
 def download_file(url: str, save_path: str) -> bool:
@@ -194,7 +201,11 @@ def ensure_diverse_query(query: str, index: int) -> str:
 
 def get_context_keywords(narration: str) -> list[str]:
     matched = []
-    if re.search(r"비자|유학|쿼터|발표|연장|입학|PAL|이민|정착|서류|컬리지|대학", narration, flags=re.IGNORECASE):
+    if re.search(
+        r"비자|유학|쿼터|발표|연장|입학|PAL|이민|정착|서류|컬리지|대학|컷오프|영주권|PR|CRS|CEC|대기자|추첨",
+        narration,
+        flags=re.IGNORECASE,
+    ):
         matched.extend(["university campus", "study desk", "city building", "document notebook"])
     if re.search(r"알림|세일|가격|구독|해지|결제|카드|계좌|은행", narration):
         matched.extend(["smartphone screen", "credit card", "finance desk"])
@@ -249,7 +260,11 @@ def build_tailored_visual_prompt(query: str, narration: str, index: int) -> str:
         )
 
     scene_hints = []
-    if re.search(r"비자|유학|쿼터|발표|연장|입학|PAL|이민|정착|서류|컬리지|대학", narration, flags=re.IGNORECASE):
+    if re.search(
+        r"비자|유학|쿼터|발표|연장|입학|PAL|이민|정착|서류|컬리지|대학|컷오프|영주권|PR|CRS|CEC|대기자|추첨",
+        narration,
+        flags=re.IGNORECASE,
+    ):
         scene_hints.append("university campus building and study desk with notebook")
     if re.search(r"장보기|마트|식료품|카트|장바구니|로블로", narration):
         scene_hints.append(
@@ -634,8 +649,74 @@ def build_fallback_cues(text: str, duration_frames: int):
     return cues
 
 
-async def generate_audio_and_cues(text: str, audio_path: str, tail_padding_sec: float = 0.15):
-    communicate = edge_tts.Communicate(text, VOICE, rate="+12%")
+def build_cues_from_original_text(
+    original_text: str,
+    word_boundaries: list[dict],
+    duration_frames: int,
+):
+    if not original_text.strip():
+        return [{"text": "", "startFrame": 0, "endFrame": max(duration_frames, 1)}]
+
+    if not word_boundaries:
+        return build_fallback_cues(original_text, duration_frames)
+
+    chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", original_text.strip()) if c.strip()]
+    if not chunks:
+        chunks = [original_text.strip()]
+
+    refined_chunks: list[str] = []
+    for chunk in chunks:
+        words = chunk.split()
+        if len(chunk) <= 18 and len(words) <= 4:
+            refined_chunks.append(chunk)
+            continue
+
+        buf: list[str] = []
+        for w in words:
+            candidate = " ".join(buf + [w])
+            if buf and (len(candidate) > 18 or len(buf) >= 4):
+                refined_chunks.append(" ".join(buf))
+                buf = [w]
+            else:
+                buf.append(w)
+        if buf:
+            refined_chunks.append(" ".join(buf))
+
+    if not refined_chunks:
+        return build_fallback_cues(original_text, duration_frames)
+
+    total_weight = sum(max(len(re.sub(r"\s+", "", c)), 1) for c in refined_chunks) or 1
+    cues = []
+    acc_frame = 0
+
+    for idx, chunk_text in enumerate(refined_chunks):
+        weight = max(len(re.sub(r"\s+", "", chunk_text)), 1)
+        if idx == len(refined_chunks) - 1:
+            end_frame = duration_frames
+        else:
+            span = max(1, int(round((weight / total_weight) * duration_frames)))
+            end_frame = min(duration_frames, acc_frame + span)
+
+        start_f = min(acc_frame, max(duration_frames - 1, 0))
+        end_f = max(start_f + 1, min(duration_frames, end_frame))
+        cues.append({
+            "text": chunk_text,
+            "startFrame": start_f,
+            "endFrame": end_f,
+        })
+        acc_frame = end_f
+
+    cues[-1]["endFrame"] = duration_frames
+    return cues
+
+
+async def generate_audio_and_cues(
+    display_text: str,
+    spoken_text: str,
+    audio_path: str,
+    tail_padding_sec: float = 0.15,
+):
+    communicate = edge_tts.Communicate(spoken_text, VOICE, rate="+12%")
     words = []
 
     with open(audio_path, "wb") as f:
@@ -652,40 +733,8 @@ async def generate_audio_and_cues(text: str, audio_path: str, tail_padding_sec: 
                 })
 
     duration_sec = get_duration(audio_path) + tail_padding_sec
-    duration_frames = max(int(duration_sec * FPS), 1)
-
-    if not words:
-        return duration_sec, duration_frames, build_fallback_cues(text, duration_frames)
-
-    cues = []
-    buf_words = []
-    buf_start = words[0]["start"]
-
-    for w in words:
-        if not buf_words:
-            buf_start = w["start"]
-        buf_words.append(w["text"])
-        joined = " ".join(buf_words)
-        ends_punct = bool(re.search(r"[.!?]$", w["text"]))
-
-        if ends_punct or len(joined) >= 10 or len(buf_words) >= 3:
-            cues.append({
-                "text": joined,
-                "startFrame": int(buf_start * FPS),
-                "endFrame": max(int(w["end"] * FPS), int(buf_start * FPS) + 1),
-            })
-            buf_words = []
-
-    if buf_words:
-        cues.append({
-            "text": " ".join(buf_words),
-            "startFrame": int(buf_start * FPS),
-            "endFrame": duration_frames,
-        })
-
-    for idx in range(len(cues) - 1):
-        cues[idx]["endFrame"] = max(cues[idx]["endFrame"], cues[idx + 1]["startFrame"])
-    cues[-1]["endFrame"] = duration_frames
+    duration_frames = max(int(round(duration_sec * FPS)), 1)
+    cues = build_cues_from_original_text(display_text, words, duration_frames)
 
     return duration_sec, duration_frames, cues
 
@@ -704,8 +753,9 @@ async def main():
         tail_pad = 0.35 if i == 5 else 0.15
         audio_path = f"public/audio_{i}.mp3"
         duration_sec, duration_frames, cues = await generate_audio_and_cues(
-            spoken_text,
-            audio_path,
+            display_text=text,
+            spoken_text=spoken_text,
+            audio_path=audio_path,
             tail_padding_sec=tail_pad,
         )
 
