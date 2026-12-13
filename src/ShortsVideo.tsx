@@ -35,6 +35,8 @@ export type ShortsProps = {
   topTitle: string;
   scenes: SceneItem[];
   bgmFile?: string;
+  heroBadge?: string;
+  heroSubHook?: string;
 };
 
 type UiOverlayMode =
@@ -51,6 +53,9 @@ const HIGHLIGHT_REGEX =
 
 const STAT_MATCH_REGEX =
   /(\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%|\d+\s*V)/i;
+
+const HERO_STAT_REGEX =
+  /(최대\s*\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))?|\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%)/i;
 
 const DATE_ONLY_REGEX = /^\d{1,2}월\s*\d{1,2}일$/;
 
@@ -171,6 +176,42 @@ const splitHeadlineTwoLines = (title: string): [string, string | null] => {
   return [clean, null];
 };
 
+const extractHeroParts = (
+  topTitle: string,
+  firstSceneText?: string,
+  customSubHook?: string
+): {
+  mainLines: string[];
+  accentStat: string | null;
+  subHook: string;
+} => {
+  const cleanTitle = topTitle.replace(/\s+/g, " ").trim();
+  const statMatch = cleanTitle.match(HERO_STAT_REGEX);
+  const accentStat = statMatch ? statMatch[0].trim() : null;
+
+  const titleWithoutStat = accentStat
+    ? cleanTitle.replace(accentStat, "").replace(/\s+/g, " ").trim()
+    : cleanTitle;
+
+  const [line1, line2] = splitHeadlineTwoLines(titleWithoutStat || cleanTitle);
+  const mainLines = [line1, line2].filter((v): v is string => Boolean(v && v.trim()));
+
+  let subHook = (customSubHook || "").trim();
+  if (!subHook && firstSceneText) {
+    const firstSentence = firstSceneText
+      .split(/(?<=[.!?])\s+/)[0]
+      .replace(/\s+/g, " ")
+      .trim();
+    subHook = firstSentence.length > 26 ? `${firstSentence.slice(0, 26).trim()}…` : firstSentence;
+  }
+
+  return {
+    mainLines,
+    accentStat,
+    subHook,
+  };
+};
+
 const splitToBalancedTwoLines = (raw: string): string[] => {
   const clean = raw.replace(/\s+/g, " ").trim();
   if (!clean) return [""];
@@ -266,6 +307,147 @@ const TogglePill: React.FC<{
           boxShadow: "0 4px 10px rgba(0,0,0,0.35)",
         }}
       />
+    </div>
+  );
+};
+
+const HeroSampleOverlay: React.FC<{
+  topTitle: string;
+  firstSceneText?: string;
+  badgeText: string;
+  customSubHook?: string;
+}> = ({ topTitle, firstSceneText, badgeText, customSubHook }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const enter = spring({
+    frame,
+    fps,
+    config: { damping: 17, stiffness: 190, mass: 0.7 },
+  });
+
+  const { mainLines, accentStat, subHook } = extractHeroParts(
+    topTitle,
+    firstSceneText,
+    customSubHook
+  );
+
+  const strokeShadow =
+    "-4px -4px 0 #0B0F19, 4px -4px 0 #0B0F19, -4px 4px 0 #0B0F19, 4px 4px 0 #0B0F19, 0 10px 24px rgba(0,0,0,0.75)";
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 235,
+        left: 74,
+        right: 64,
+        zIndex: 5,
+        transform: `translateY(${interpolate(enter, [0, 1], [18, 0])}px)`,
+        opacity: enter,
+        fontFamily,
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "stretch",
+          gap: 24,
+        }}
+      >
+        {/* 샘플 좌측 붉은 수직 강조 라인 */}
+        <div
+          style={{
+            width: 8,
+            borderRadius: 999,
+            backgroundColor: "#E11D2E",
+            flexShrink: 0,
+            boxShadow: "0 4px 14px rgba(225, 29, 46, 0.45)",
+          }}
+        />
+
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 14,
+            wordBreak: "keep-all",
+          }}
+        >
+          {/* 상단 고정 태그 */}
+          <div
+            style={{
+              fontSize: 30,
+              fontWeight: 700,
+              color: "#F8FAFC",
+              letterSpacing: "-0.3px",
+              lineHeight: 1.25,
+              textShadow:
+                "-2px -2px 0 rgba(11,15,25,0.9), 2px -2px 0 rgba(11,15,25,0.9), -2px 2px 0 rgba(11,15,25,0.9), 2px 2px 0 rgba(11,15,25,0.9)",
+            }}
+          >
+            {badgeText}
+          </div>
+
+          {/* 메인 타이틀 (굵은 흰색 글씨) */}
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+            }}
+          >
+            {mainLines.map((line, idx) => (
+              <div
+                key={idx}
+                style={{
+                  fontSize: 76,
+                  fontWeight: 900,
+                  color: "#FFFFFF",
+                  lineHeight: 1.12,
+                  letterSpacing: "-1.5px",
+                  textShadow: strokeShadow,
+                }}
+              >
+                {line}
+              </div>
+            ))}
+          </div>
+
+          {/* 핵심 수치/금액 노란색 강조 라인 */}
+          {accentStat && (
+            <div
+              style={{
+                fontSize: 78,
+                fontWeight: 900,
+                color: "#FFD400",
+                lineHeight: 1.12,
+                letterSpacing: "-1.2px",
+                textShadow: strokeShadow,
+              }}
+            >
+              {accentStat}
+            </div>
+          )}
+
+          {/* 서브 훅 문구 */}
+          {subHook && (
+            <div
+              style={{
+                fontSize: 38,
+                fontWeight: 800,
+                color: "#F8FAFC",
+                lineHeight: 1.28,
+                marginTop: 2,
+                textShadow:
+                  "-3px -3px 0 #0B0F19, 3px -3px 0 #0B0F19, -3px 3px 0 #0B0F19, 3px 3px 0 #0B0F19, 0 8px 18px rgba(0,0,0,0.7)",
+              }}
+            >
+              {subHook}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 };
@@ -840,6 +1022,7 @@ const SceneView: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const sceneDuration = Math.max(scene.durationInFrames, 1);
+  const isFirstScene = index === 0;
   const isLastScene = index === totalScenes - 1;
 
   const sceneFade = interpolate(frame, [0, 5], [0.75, 1], {
@@ -912,6 +1095,8 @@ const SceneView: React.FC<{
 
   const subtitleTop = isLastScene
     ? 855
+    : isFirstScene
+    ? 1440
     : uiMode === "security_privacy_bundle"
     ? 995
     : uiMode !== "none"
@@ -934,6 +1119,10 @@ const SceneView: React.FC<{
 
   const displaySubtitleText = cleanCueSubtitleText(activeCue.text);
   const subtitleFontSize = displaySubtitleText.length > 32 ? 46 : 52;
+
+  const backgroundOverlay = isFirstScene
+    ? "linear-gradient(135deg, rgba(10,14,23,0.74) 0%, rgba(10,14,23,0.42) 55%, rgba(10,14,23,0.22) 100%), linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.12) 45%, rgba(0,0,0,0.72) 100%)"
+    : "linear-gradient(to bottom, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.22) 34%, rgba(0,0,0,0.34) 66%, rgba(0,0,0,0.78) 100%)";
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
@@ -975,17 +1164,16 @@ const SceneView: React.FC<{
           style={{
             position: "absolute",
             inset: 0,
-            background:
-              "linear-gradient(to bottom, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.22) 34%, rgba(0,0,0,0.34) 66%, rgba(0,0,0,0.78) 100%)",
+            background: backgroundOverlay,
           }}
         />
       </div>
 
-      {!isLastScene && uiMode !== "none" && (
+      {!isFirstScene && !isLastScene && uiMode !== "none" && (
         <UiActionOverlay mode={uiMode} localFrame={overlayLocalFrame} />
       )}
 
-      {!isLastScene && uiMode === "none" && validStatText && (
+      {!isFirstScene && !isLastScene && uiMode === "none" && validStatText && (
         <AnimatedStatBadge
           key={`${index}-${resolvedCueIndex}-${validStatText}`}
           rawText={validStatText}
@@ -1067,6 +1255,8 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
   topTitle,
   scenes,
   bgmFile,
+  heroBadge = "캐나다 정착 실물정보",
+  heroSubHook,
 }) => {
   const frame = useCurrentFrame();
   const { durationInFrames, fps } = useVideoConfig();
@@ -1083,10 +1273,13 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
 
   let currentStep = 1;
   let acc = 0;
+  let isFirstSceneActive = true;
   for (let i = 0; i < scenes.length; i++) {
+    const startFrame = acc;
     acc += scenes[i].durationInFrames;
     if (frame < acc) {
       currentStep = i + 1;
+      isFirstSceneActive = i === 0 && frame >= startFrame;
       break;
     }
   }
@@ -1111,110 +1304,119 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
         ))}
       </Series>
 
-      <div
-        style={{
-          position: "absolute",
-          top: 150,
-          left: 0,
-          width: 1080,
-          display: "flex",
-          justifyContent: "center",
-          padding: "0 48px",
-          boxSizing: "border-box",
-          zIndex: 5,
-          transform: `translateY(${interpolate(titlePop, [0, 1], [-14, 0])}px) scale(${interpolate(
-            titlePop,
-            [0, 1],
-            [0.95, 1]
-          )})`,
-          opacity: titlePop,
-        }}
-      >
+      {isFirstSceneActive ? (
+        <HeroSampleOverlay
+          topTitle={topTitle}
+          firstSceneText={scenes[0]?.text}
+          badgeText={heroBadge}
+          customSubHook={heroSubHook}
+        />
+      ) : (
         <div
           style={{
-            width: "100%",
-            maxWidth: 960,
-            backgroundColor: "rgba(15, 23, 42, 0.88)",
-            border: "2px solid rgba(244, 208, 63, 0.65)",
-            borderTop: "6px solid #F4D03F",
-            borderRadius: 22,
-            padding: "20px 32px 24px",
+            position: "absolute",
+            top: 150,
+            left: 0,
+            width: 1080,
+            display: "flex",
+            justifyContent: "center",
+            padding: "0 48px",
             boxSizing: "border-box",
-            boxShadow: "0 16px 36px rgba(0, 0, 0, 0.62)",
-            fontFamily,
+            zIndex: 5,
+            transform: `translateY(${interpolate(titlePop, [0, 1], [-14, 0])}px) scale(${interpolate(
+              titlePop,
+              [0, 1],
+              [0.95, 1]
+            )})`,
+            opacity: titlePop,
           }}
         >
           <div
             style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 12,
-              paddingBottom: 10,
-              borderBottom: "1px solid rgba(148, 163, 184, 0.22)",
-            }}
-          >
-            <span
-              style={{
-                fontSize: 21,
-                fontWeight: 800,
-                color: "#94A3B8",
-                letterSpacing: "1.2px",
-              }}
-            >
-              {topicLabel}
-            </span>
-            <span
-              style={{
-                backgroundColor: "rgba(244, 208, 63, 0.16)",
-                border: "1px solid rgba(244, 208, 63, 0.55)",
-                color: "#F4D03F",
-                fontSize: 22,
-                fontWeight: 900,
-                padding: "3px 14px",
-                borderRadius: 999,
-                letterSpacing: "1.2px",
-              }}
-            >
-              {`0${currentStep} / 0${scenes.length}`}
-            </span>
-          </div>
-
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              textAlign: "center",
-              gap: 6,
-              wordBreak: "keep-all",
+              width: "100%",
+              maxWidth: 960,
+              backgroundColor: "rgba(15, 23, 42, 0.88)",
+              border: "2px solid rgba(244, 208, 63, 0.65)",
+              borderTop: "6px solid #F4D03F",
+              borderRadius: 22,
+              padding: "20px 32px 24px",
+              boxSizing: "border-box",
+              boxShadow: "0 16px 36px rgba(0, 0, 0, 0.62)",
+              fontFamily,
             }}
           >
             <div
               style={{
-                fontSize: headlineBottom ? 42 : 52,
-                fontWeight: 800,
-                color: headlineBottom ? "#F8FAFC" : "#F4D03F",
-                lineHeight: 1.2,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 12,
+                paddingBottom: 10,
+                borderBottom: "1px solid rgba(148, 163, 184, 0.22)",
               }}
             >
-              {headlineTop}
-            </div>
-            {headlineBottom && (
-              <div
+              <span
                 style={{
-                  fontSize: 54,
-                  fontWeight: 900,
-                  color: "#F4D03F",
-                  lineHeight: 1.18,
+                  fontSize: 21,
+                  fontWeight: 800,
+                  color: "#94A3B8",
+                  letterSpacing: "1.2px",
                 }}
               >
-                {headlineBottom}
+                {topicLabel}
+              </span>
+              <span
+                style={{
+                  backgroundColor: "rgba(244, 208, 63, 0.16)",
+                  border: "1px solid rgba(244, 208, 63, 0.55)",
+                  color: "#F4D03F",
+                  fontSize: 22,
+                  fontWeight: 900,
+                  padding: "3px 14px",
+                  borderRadius: 999,
+                  letterSpacing: "1.2px",
+                }}
+              >
+                {`0${currentStep} / 0${scenes.length}`}
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                textAlign: "center",
+                gap: 6,
+                wordBreak: "keep-all",
+              }}
+            >
+              <div
+                style={{
+                  fontSize: headlineBottom ? 42 : 52,
+                  fontWeight: 800,
+                  color: headlineBottom ? "#F8FAFC" : "#F4D03F",
+                  lineHeight: 1.2,
+                }}
+              >
+                {headlineTop}
               </div>
-            )}
+              {headlineBottom && (
+                <div
+                  style={{
+                    fontSize: 54,
+                    fontWeight: 900,
+                    color: "#F4D03F",
+                    lineHeight: 1.18,
+                  }}
+                >
+                  {headlineBottom}
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       <div
         style={{
