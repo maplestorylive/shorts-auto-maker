@@ -904,10 +904,10 @@ const SceneView: React.FC<{
     phaseFrameOffset === 1 ? Math.floor(cueDuration * 0.52) : 0;
   const overlayLocalFrame = Math.max(0, cueLocalFrame - phaseStartFrame);
 
-  const rawStatMatch = scene.text.match(STAT_MATCH_REGEX);
+  const rawCueStatMatch = activeCue.text.match(STAT_MATCH_REGEX);
   const validStatText =
-    rawStatMatch && !DATE_ONLY_REGEX.test(rawStatMatch[0].trim())
-      ? rawStatMatch[0].trim()
+    rawCueStatMatch && !DATE_ONLY_REGEX.test(rawCueStatMatch[0].trim())
+      ? rawCueStatMatch[0].trim()
       : null;
 
   const subtitleTop = isLastScene
@@ -986,7 +986,11 @@ const SceneView: React.FC<{
       )}
 
       {!isLastScene && uiMode === "none" && validStatText && (
-        <AnimatedStatBadge rawText={validStatText} label={scene.statLabel} />
+        <AnimatedStatBadge
+          key={`${index}-${resolvedCueIndex}-${validStatText}`}
+          rawText={validStatText}
+          label={scene.statLabel}
+        />
       )}
 
       <div
