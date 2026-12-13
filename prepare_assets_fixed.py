@@ -152,6 +152,94 @@ def get_duration(file_path: str) -> float:
         return 2.0
 
 
+def normalize_drive_download_url(url: str) -> str:
+    u = url.strip()
+    m_file = re.search(r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)", u)
+    if m_file:
+        return f"https://drive.google.com/uc?export=download&id={m_file.group(1)}"
+    m_open = re.search(r"drive\.google\.com/open\?id=([a-zA-Z0-9_-]+)", u)
+    if m_open:
+        return f"https://drive.google.com/uc?export=download&id={m_open.group(1)}"
+    return u
+
+
+def is_valid_image_file(file_path: str) -> tuple[bool, str]:
+    if not os.path.exists(file_path) or os.path.getsize(file_path) < 5_000:
+        return False, "jpg"
+    try:
+        with open(file_path, "rb") as f:
+            header = f.read(16)
+        if header.startswith(b"\x89PNG\r\n\x1a\n"):
+            return True, "png"
+        if header.startswith(b"\xff\xd8\xff"):
+            return True, "jpg"
+        if header.startswith(b"RIFF") and header[8:12] == b"WEBP":
+            return True, "webp"
+    except Exception:
+        pass
+    return False, "jpg"
+
+
+def extract_nanobanana_sources(payload_dict: dict) -> dict[int, str]:
+    sources: dict[int, str] = {}
+    script_obj = payload_dict.get("script") if isinstance(payload_dict.get("script"), dict) else {}
+
+    # 1) 배열 형태 지원: nanobanana_images / nanobanana_urls / image_urls
+    for key in ("nanobanana_images", "nanobanana_urls", "image_urls"):
+        arr = payload_dict.get(key) or script_obj.get(key)
+        if isinstance(arr, list):
+            for idx, val in enumerate(arr[:5], start=1):
+                if isinstance(val, str) and val.strip():
+                    sources[idx] = val.strip()
+
+    # 2) 개별 필드 형태 지원: nanobanana1~5 / nanobanana_url1~5 / image_url1~5
+    for i in range(1, 6):
+        for prefix in ("nanobanana", "nanobanana_url", "nanobanana_image", "image_url"):
+            val = payload_dict.get(f"{prefix}{i}") or payload_dict.get(f"{prefix}_{i}") or script_obj.get(f"{prefix}{i}") or script_obj.get(f"{prefix}_{i}")
+            if isinstance(val, str) and val.strip():
+                sources[i] = val.strip()
+                break
+
+    return sources
+
+
+def try_fetch_nanobanana_image(source: str, index: int) -> str | None:
+    if not source:
+        return None
+
+    tmp_path = f"/tmp/nanobanana_{index}.bin"
+    try:
+        if os.path.exists(source) and os.path.getsize(source) > 5_000:
+            shutil.copyfile(source, tmp_path)
+        elif source.startswith(("http://", "https://")):
+            dl_url = normalize_drive_download_url(source)
+            req = urllib.request.Request(dl_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp, open(tmp_path, "wb") as out:
+                out.write(resp.read())
+        else:
+            return None
+
+        ok, ext = is_valid_image_file(tmp_path)
+        if not ok:
+            print(f"나노바나나3 파일 유효성 실패 ({index}) -> 비상 백업으로 전환")
+            return None
+
+        final_name = f"nanobanana_{index}.{ext}"
+        final_path = os.path.join("public", final_name)
+        shutil.move(tmp_path, final_path)
+        print(f"나노바나나3 이미지 적용 완료 ({index}): {final_name}")
+        return final_name
+    except Exception as e:
+        print(f"나노바나나3 이미지 가져오기 실패 ({index}):", e)
+        return None
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+
+
 def download_file(url: str, save_path: str) -> bool:
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -326,7 +414,7 @@ def generate_cloudflare_flux_image(
                 with open(save_path, "wb") as f:
                     f.write(base64.b64decode(b64_img))
                 if os.path.exists(save_path) and os.path.getsize(save_path) > 5_000:
-                    print(f"Cloudflare FLUX 맞춤 이미지 생성 완료 ({index}): {prompt}")
+                    print(f"Cloudflare FLUX 백업 이미지 생성 완료 ({index}): {prompt}")
                     return f"media_{index}.jpg"
             print(f"Cloudflare FLUX 빈 응답 ({index}, 시도 {attempt + 1}/{retries + 1})")
         except Exception as e:
@@ -415,7 +503,7 @@ def search_pixabay_best_fallback(query: str, min_duration: float, index: int, na
             if vid_url:
                 save_path = f"public/media_{index}.mp4"
                 if download_file(vid_url, save_path):
-                    print(f"FLUX 실패 -> Pixabay 영상 폴백 확보 ({index}): {q}")
+                    print(f"백업 -> Pixabay 영상 폴백 확보 ({index}): {q}")
                     return "video", f"media_{index}.mp4"
 
         for q in fallback_queries:
@@ -423,7 +511,7 @@ def search_pixabay_best_fallback(query: str, min_duration: float, index: int, na
             if img_url:
                 save_path = f"public/media_{index}.jpg"
                 if download_file(img_url, save_path):
-                    print(f"FLUX 실패 -> Pixabay 세로 사진 폴백 확보 ({index}): {q}")
+                    print(f"백업 -> Pixabay 세로 사진 폴백 확보 ({index}): {q}")
                     return "image", f"media_{index}.jpg"
 
     for q in fallback_queries:
@@ -431,7 +519,7 @@ def search_pixabay_best_fallback(query: str, min_duration: float, index: int, na
         if img_url:
             save_path = f"public/media_{index}.jpg"
             if download_file(img_url, save_path):
-                print(f"FLUX 실패 -> Pixabay 일반 사진 폴백 확보 ({index}): {q}")
+                print(f"백업 -> Pixabay 일반 사진 폴백 확보 ({index}): {q}")
                 return "image", f"media_{index}.jpg"
 
     return None
@@ -450,9 +538,15 @@ def should_prefer_generated_image(query: str, narration: str, index: int = 0) ->
     )
 
 
-def fetch_media(query: str, index: int, min_duration: float, narration: str = ""):
+def fetch_media(query: str, index: int, min_duration: float, narration: str = "", nanobanana_src: str = ""):
+    # 1순위: 나노바나나3 이미지
+    nb_file = try_fetch_nanobanana_image(nanobanana_src, index)
+    if nb_file:
+        return "image", nb_file
+
     primary_query = ensure_diverse_query(query, index)
 
+    # 2순위: 기존 Cloudflare FLUX & Pixabay 비상 백업
     if should_prefer_generated_image(primary_query, narration, index=index):
         ai_img = generate_cloudflare_flux_image(primary_query, index, narration=narration)
         if ai_img:
@@ -742,6 +836,8 @@ async def generate_audio_and_cues(
 async def main():
     scenes = []
     script = data.get("script", data)
+    nanobanana_map = extract_nanobanana_sources(data)
+
     for i in range(1, 6):
         raw_text = script.get(f"narration{i}", "").strip()
         text = normalize_text(raw_text)
@@ -759,7 +855,13 @@ async def main():
             tail_padding_sec=tail_pad,
         )
 
-        media_type, media_file = fetch_media(prompt, i, duration_sec, narration=text)
+        media_type, media_file = fetch_media(
+            prompt,
+            i,
+            duration_sec,
+            narration=text,
+            nanobanana_src=nanobanana_map.get(i, ""),
+        )
 
         scenes.append({
             "text": text,
