@@ -1282,6 +1282,16 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
     }
   }
 
+  const isSixCutHeroFlow = scenes.length >= 6;
+  const totalBodySteps = isSixCutHeroFlow
+    ? Math.max(1, scenes.length - 1)
+    : Math.max(1, scenes.length);
+  const currentBodyStep = isSixCutHeroFlow
+    ? Math.min(totalBodySteps, Math.max(1, currentStep - 1))
+    : Math.min(totalBodySteps, Math.max(1, currentStep));
+
+  const formatStep = (n: number) => String(n).padStart(2, "0");
+
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000", overflow: "hidden" }}>
       {bgmFile && <Audio src={staticFile(bgmFile)} volume={0.22} loop />}
@@ -1375,7 +1385,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
                   letterSpacing: "1.2px",
                 }}
               >
-                {`0${currentStep} / 0${scenes.length}`}
+                {`${formatStep(currentBodyStep)} / ${formatStep(totalBodySteps)}`}
               </span>
             </div>
 
