@@ -933,6 +933,7 @@ async def main():
 
     props = {
         "topTitle": normalize_text(data.get("top_title", "오늘의 핵심 정보")),
+        "heroSubHook": normalize_text(data.get("hero_sub_hook", "")),
         "scenes": scenes,
     }
     with open("public/props.json", "w", encoding="utf-8") as f:
