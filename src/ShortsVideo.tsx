@@ -51,13 +51,8 @@ type UiOverlayMode =
 const HIGHLIGHT_REGEX =
   /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|차단|해지|한\s*번만\s*허용|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
 
-const STAT_MATCH_REGEX =
-  /(\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%|\d+\s*V)/i;
-
 const HERO_STAT_REGEX =
   /(최대\s*\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))?|\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%)/i;
-
-const DATE_ONLY_REGEX = /^\d{1,2}월\s*\d{1,2}일$/;
 
 const ESSENTIAL_ITEM_REGEX =
   /(보조배터리|돼지코|멀티탭|정수기|브리타|가습기|스테인리스|송금|Wise|와이즈|유심|eSIM)/i;
@@ -318,7 +313,14 @@ const HeroSampleOverlay: React.FC<{
   firstSceneText?: string;
   badgeText: string;
   customSubHook?: string;
-}> = ({ topTitle, firstSceneText, badgeText, customSubHook }) => {
+  exitOpacity?: number;
+}> = ({
+  topTitle,
+  firstSceneText,
+  badgeText,
+  customSubHook,
+  exitOpacity = 1,
+}) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -346,7 +348,7 @@ const HeroSampleOverlay: React.FC<{
         right: 64,
         zIndex: 5,
         transform: `translateY(${interpolate(enter, [0, 1], [18, 0])}px)`,
-        opacity: enter,
+        opacity: enter * exitOpacity,
         fontFamily,
       }}
     >
@@ -920,97 +922,6 @@ const UiActionOverlay: React.FC<{
   );
 };
 
-const AnimatedStatBadge: React.FC<{
-  rawText: string;
-  label?: string | null;
-}> = ({ rawText, label }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-
-  const numMatch = rawText.match(/(\d+(?:[.,]\d+)?)/);
-  if (!numMatch) return null;
-
-  const targetNum = parseFloat(numMatch[1].replace(/,/g, ""));
-  const hasDecimal = numMatch[1].includes(".");
-  const decimals = hasDecimal ? numMatch[1].split(".")[1].length : 0;
-
-  const numStartIdx = rawText.indexOf(numMatch[1]);
-  const prefix = rawText.slice(0, numStartIdx);
-  const suffix = rawText.slice(numStartIdx + numMatch[1].length);
-
-  const enterSpring = spring({
-    frame: Math.max(0, frame - 3),
-    fps,
-    config: { damping: 16, stiffness: 190, mass: 0.7 },
-  });
-
-  const countProgress = interpolate(frame, [4, 22], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-  const easedCount = 1 - Math.pow(1 - countProgress, 3);
-  const currentVal = targetNum * easedCount;
-  const formattedNumber = hasDecimal
-    ? currentVal.toFixed(decimals)
-    : Math.round(currentVal).toLocaleString();
-
-  const translateY = interpolate(enterSpring, [0, 1], [16, 0]);
-
-  return (
-    <div
-      style={{
-        position: "absolute",
-        top: 560,
-        left: 0,
-        width: "100%",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: 6,
-        transform: `translateY(${translateY}px) scale(${interpolate(
-          enterSpring,
-          [0, 1],
-          [0.9, 1]
-        )})`,
-        opacity: enterSpring,
-        zIndex: 4,
-      }}
-    >
-      {label && (
-        <div
-          style={{
-            fontFamily,
-            backgroundColor: "rgba(15, 23, 42, 0.85)",
-            color: "#E2E8F0",
-            fontSize: 22,
-            fontWeight: 700,
-            padding: "4px 14px",
-            borderRadius: 999,
-          }}
-        >
-          {label}
-        </div>
-      )}
-      <div
-        style={{
-          fontFamily,
-          backgroundColor: "rgba(15, 23, 42, 0.92)",
-          border: "2px solid #F4D03F",
-          borderRadius: 18,
-          padding: "10px 28px",
-          color: "#F4D03F",
-          fontSize: 54,
-          fontWeight: 900,
-          lineHeight: 1.08,
-          boxShadow: "0 10px 24px rgba(0,0,0,0.45)",
-        }}
-      >
-        {`${prefix}${formattedNumber}${suffix}`}
-      </div>
-    </div>
-  );
-};
-
 const SceneView: React.FC<{
   scene: SceneItem;
   index: number;
@@ -1023,9 +934,15 @@ const SceneView: React.FC<{
   const isFirstScene = index === 0;
   const isLastScene = index === totalScenes - 1;
 
-  const sceneFade = interpolate(frame, [0, 5], [0.75, 1], {
-    extrapolateRight: "clamp",
-  });
+  const sceneFade =
+    index === 1
+      ? interpolate(frame, [0, 12], [0.2, 1], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        })
+      : interpolate(frame, [0, 5], [0.75, 1], {
+          extrapolateRight: "clamp",
+        });
 
   const cues =
     scene.cues && scene.cues.length > 0
@@ -1084,12 +1001,6 @@ const SceneView: React.FC<{
   const phaseStartFrame =
     phaseFrameOffset === 1 ? Math.floor(cueDuration * 0.52) : 0;
   const overlayLocalFrame = Math.max(0, cueLocalFrame - phaseStartFrame);
-
-  const rawCueStatMatch = activeCue.text.match(STAT_MATCH_REGEX);
-  const validStatText =
-    rawCueStatMatch && !DATE_ONLY_REGEX.test(rawCueStatMatch[0].trim())
-      ? rawCueStatMatch[0].trim()
-      : null;
 
   const subtitleTop = isLastScene ? 960 : isFirstScene ? 1480 : 980;
 
@@ -1159,14 +1070,6 @@ const SceneView: React.FC<{
 
       {!isFirstScene && !isLastScene && uiMode !== "none" && (
         <UiActionOverlay mode={uiMode} localFrame={overlayLocalFrame} />
-      )}
-
-      {!isFirstScene && !isLastScene && uiMode === "none" && validStatText && (
-        <AnimatedStatBadge
-          key={`${index}-${resolvedCueIndex}-${validStatText}`}
-          rawText={validStatText}
-          label={scene.statLabel}
-        />
       )}
 
       {displaySubtitleText && (
@@ -1262,14 +1165,10 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
   const allScenesText = scenes.map((s) => s.text).join(" ");
   const topicLabel = getTopicLabel(topTitle, allScenesText);
 
-  const titlePop = spring({
-    frame,
-    fps,
-    config: { damping: 16, stiffness: 200, mass: 0.7 },
-  });
   const [headlineTop, headlineBottom] = splitHeadlineTwoLines(topTitle);
 
   let currentStep = 1;
+  let currentSceneStart = 0;
   let acc = 0;
   let isFirstSceneActive = true;
   for (let i = 0; i < scenes.length; i++) {
@@ -1277,6 +1176,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
     acc += scenes[i].durationInFrames;
     if (frame < acc) {
       currentStep = i + 1;
+      currentSceneStart = startFrame;
       isFirstSceneActive = i === 0 && frame >= startFrame;
       break;
     }
@@ -1291,6 +1191,27 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
     : Math.min(totalBodySteps, Math.max(1, currentStep));
 
   const formatStep = (n: number) => String(n).padStart(2, "0");
+
+  const heroEndFrame = scenes[0]?.durationInFrames ?? 60;
+  const heroExitOpacity = isFirstSceneActive
+    ? interpolate(frame, [Math.max(0, heroEndFrame - 10), heroEndFrame], [1, 0], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      })
+    : 0;
+
+  const bodyLocalFrame = Math.max(0, frame - currentSceneStart);
+  const titlePop = spring({
+    frame: isFirstSceneActive ? 0 : bodyLocalFrame,
+    fps,
+    config: { damping: 17, stiffness: 185, mass: 0.72 },
+  });
+  const bodyCardOpacity = isFirstSceneActive
+    ? 0
+    : interpolate(bodyLocalFrame, [0, 10], [0, 1], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000", overflow: "hidden" }}>
@@ -1318,6 +1239,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
           firstSceneText={scenes[0]?.text}
           badgeText={heroBadge}
           customSubHook={heroSubHook}
+          exitOpacity={heroExitOpacity}
         />
       ) : (
         <div
@@ -1331,12 +1253,12 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
             padding: "0 48px",
             boxSizing: "border-box",
             zIndex: 5,
-            transform: `translateY(${interpolate(titlePop, [0, 1], [-14, 0])}px) scale(${interpolate(
+            transform: `translateY(${interpolate(titlePop, [0, 1], [-12, 0])}px) scale(${interpolate(
               titlePop,
               [0, 1],
-              [0.95, 1]
+              [0.96, 1]
             )})`,
-            opacity: titlePop,
+            opacity: titlePop * bodyCardOpacity,
           }}
         >
           <div
