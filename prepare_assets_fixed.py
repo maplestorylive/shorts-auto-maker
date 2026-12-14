@@ -33,6 +33,7 @@ else:
 
 VOICE = "en-US-AvaMultilingualNeural"
 FPS = 30
+HERO_INTRO_SEC = 2.0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 FREESOUND_API_KEY = os.environ.get("FREESOUND_API_KEY", "").strip()
 CF_ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
@@ -184,18 +185,23 @@ def extract_nanobanana_sources(payload_dict: dict) -> dict[int, str]:
     sources: dict[int, str] = {}
     script_obj = payload_dict.get("script") if isinstance(payload_dict.get("script"), dict) else {}
 
-    # 1) 배열 형태 지원: nanobanana_images / nanobanana_urls / image_urls
+    # 1) 배열 형태 지원: nanobanana_images / nanobanana_urls / image_urls (최대 6장)
     for key in ("nanobanana_images", "nanobanana_urls", "image_urls"):
         arr = payload_dict.get(key) or script_obj.get(key)
         if isinstance(arr, list):
-            for idx, val in enumerate(arr[:5], start=1):
+            for idx, val in enumerate(arr[:6], start=1):
                 if isinstance(val, str) and val.strip():
                     sources[idx] = val.strip()
 
-    # 2) 개별 필드 형태 지원: nanobanana1~5 / nanobanana_url1~5 / image_url1~5
-    for i in range(1, 6):
+    # 2) 개별 필드 형태 지원: nanobanana1~6 / nanobanana_url1~6 / image_url1~6
+    for i in range(1, 7):
         for prefix in ("nanobanana", "nanobanana_url", "nanobanana_image", "image_url"):
-            val = payload_dict.get(f"{prefix}{i}") or payload_dict.get(f"{prefix}_{i}") or script_obj.get(f"{prefix}{i}") or script_obj.get(f"{prefix}_{i}")
+            val = (
+                payload_dict.get(f"{prefix}{i}")
+                or payload_dict.get(f"{prefix}_{i}")
+                or script_obj.get(f"{prefix}{i}")
+                or script_obj.get(f"{prefix}_{i}")
+            )
             if isinstance(val, str) and val.strip():
                 sources[i] = val.strip()
                 break
@@ -238,6 +244,25 @@ def try_fetch_nanobanana_image(source: str, index: int) -> str | None:
                 os.remove(tmp_path)
             except Exception:
                 pass
+
+
+def create_silent_audio(audio_path: str, duration_sec: float = HERO_INTRO_SEC):
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=24000:cl=mono",
+        "-t",
+        f"{duration_sec:.2f}",
+        "-q:a",
+        "9",
+        "-acodec",
+        "libmp3lame",
+        audio_path,
+    ]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
 
 def download_file(url: str, save_path: str) -> bool:
@@ -305,7 +330,7 @@ def get_context_keywords(narration: str) -> list[str]:
 
 
 def build_pixabay_fallback_queries(query: str, narration: str, index: int) -> list[str]:
-    if index == 5:
+    if index >= 5:
         return [
             "city street buildings",
             "notebook pen wooden desk",
@@ -340,7 +365,7 @@ def build_pixabay_fallback_queries(query: str, narration: str, index: int) -> li
 
 
 def build_tailored_visual_prompt(query: str, narration: str, index: int) -> str:
-    if index == 5:
+    if index >= 5:
         return (
             "city street buildings, notebook pen wooden desk, calm monochrome and neutral "
             "editorial photography, vertical 9:16 framing, soft natural light, clean composition, "
@@ -526,7 +551,7 @@ def search_pixabay_best_fallback(query: str, min_duration: float, index: int, na
 
 
 def should_prefer_generated_image(query: str, narration: str, index: int = 0) -> bool:
-    if index == 5:
+    if index >= 5:
         return True
     combined = f"{query} {narration}".lower()
     return any(
@@ -837,6 +862,32 @@ async def main():
     scenes = []
     script = data.get("script", data)
     nanobanana_map = extract_nanobanana_sources(data)
+    use_six_cut_mode = len(nanobanana_map) >= 6
+
+    first_narration = normalize_text(script.get("narration1", "").strip())
+    first_prompt = script.get("prompt1", "").strip()
+
+    # 6장 모드일 때: 1번 컷(대표 히어로 카드 전용) + 2~6번 컷(본문 1~5번 시나리오)
+    if use_six_cut_mode:
+        hero_audio_path = "public/audio_0.mp3"
+        create_silent_audio(hero_audio_path, duration_sec=HERO_INTRO_SEC)
+        hero_frames = max(int(round(HERO_INTRO_SEC * FPS)), 1)
+        hero_media_type, hero_media_file = fetch_media(
+            first_prompt or data.get("top_title", "canada briefing"),
+            0,
+            HERO_INTRO_SEC,
+            narration=first_narration,
+            nanobanana_src=nanobanana_map.get(1, ""),
+        )
+        scenes.append({
+            "text": first_narration,
+            "audioFile": "audio_0.mp3",
+            "mediaType": hero_media_type,
+            "mediaFile": hero_media_file,
+            "durationInFrames": hero_frames,
+            "cues": [{"text": "", "startFrame": 0, "endFrame": hero_frames}],
+            "statLabel": None,
+        })
 
     for i in range(1, 6):
         raw_text = script.get(f"narration{i}", "").strip()
@@ -855,12 +906,14 @@ async def main():
             tail_padding_sec=tail_pad,
         )
 
+        # 6장 모드면 2~6번 이미지를 시나리오 1~5번에 매칭, 5장 이하면 기존 1~5번 매칭
+        nb_index = (i + 1) if use_six_cut_mode else i
         media_type, media_file = fetch_media(
             prompt,
-            i,
+            nb_index,
             duration_sec,
             narration=text,
-            nanobanana_src=nanobanana_map.get(i, ""),
+            nanobanana_src=nanobanana_map.get(nb_index, ""),
         )
 
         scenes.append({
