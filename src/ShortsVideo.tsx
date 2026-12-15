@@ -526,6 +526,7 @@ const TogglePill: React.FC<{
   );
 };
 
+// 기존 화면 위치(top: 235, left: 74)와 빨간 바·타이포 레이아웃 유지 + 0프레임부터 즉시 표시
 const HeroSampleOverlay: React.FC<{
   topTitle: string;
   firstSceneText?: string;
@@ -539,15 +540,6 @@ const HeroSampleOverlay: React.FC<{
   customSubHook,
   exitOpacity = 1,
 }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-
-  const enter = spring({
-    frame,
-    fps,
-    config: { damping: 17, stiffness: 190, mass: 0.7 },
-  });
-
   const { mainLines, accentStat, subHook } = extractHeroParts(
     topTitle,
     firstSceneText,
@@ -565,8 +557,7 @@ const HeroSampleOverlay: React.FC<{
         left: 74,
         right: 64,
         zIndex: 5,
-        transform: `translateY(${interpolate(enter, [0, 1], [18, 0])}px)`,
-        opacity: enter * exitOpacity,
+        opacity: exitOpacity,
         fontFamily,
       }}
     >
@@ -1153,15 +1144,17 @@ const SceneView: React.FC<{
   const isFirstScene = index === 0;
   const isLastScene = index === totalScenes - 1;
 
-  const sceneFade =
-    index === 1
-      ? interpolate(frame, [0, 12], [0.2, 1], {
-          extrapolateLeft: "clamp",
-          extrapolateRight: "clamp",
-        })
-      : interpolate(frame, [0, 5], [0.75, 1], {
-          extrapolateRight: "clamp",
-        });
+  // 0번 히어로 씬은 0프레임부터 opacity 1 고정
+  const sceneFade = isFirstScene
+    ? 1
+    : index === 1
+    ? interpolate(frame, [0, 12], [0.2, 1], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      })
+    : interpolate(frame, [0, 5], [0.75, 1], {
+        extrapolateRight: "clamp",
+      });
 
   const cues =
     scene.cues && scene.cues.length > 0
