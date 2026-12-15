@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   AbsoluteFill,
   Audio,
@@ -21,6 +21,12 @@ export type SubtitleCue = {
   endFrame: number;
 };
 
+export type WordTiming = {
+  word: string;
+  startFrame: number;
+  endFrame: number;
+};
+
 export type SceneItem = {
   text: string;
   audioFile: string;
@@ -28,6 +34,7 @@ export type SceneItem = {
   mediaFile: string;
   durationInFrames: number;
   cues?: SubtitleCue[];
+  words?: WordTiming[];
   statLabel?: string | null;
 };
 
@@ -37,6 +44,7 @@ export type ShortsProps = {
   bgmFile?: string;
   heroBadge?: string;
   heroSubHook?: string;
+  enableWordHighlight?: boolean;
 };
 
 type UiOverlayMode =
@@ -80,6 +88,10 @@ const ALLOW_ONCE_TOGGLE_REGEX =
 
 const UNCHECK_UI_REGEX =
   /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄세요)/i;
+
+const MAX_LINE_CHARS = 12;
+const MAX_LINES = 2;
+const SUBTITLE_BOTTOM_25_PCT = 480; // 1920px * 0.25
 
 const getTopicLabel = (title: string, allText: string): string => {
   const combined = `${title} ${allText}`;
@@ -209,34 +221,152 @@ const extractHeroParts = (
   };
 };
 
-const splitToBalancedTwoLines = (raw: string): string[] => {
-  const clean = raw.replace(/\s+/g, " ").trim();
-  if (!clean) return [""];
-  if (clean.length <= 16) return [clean];
+// 최대 2줄, 한 줄 최대 12자 규칙으로 문자열 분할
+const splitToStrictLines = (
+  raw: string,
+  maxLineChars: number = MAX_LINE_CHARS,
+  maxLines: number = MAX_LINES
+): string[] => {
+  const clean = cleanCueSubtitleText(raw);
+  if (!clean) return [];
 
-  const words = clean.split(" ");
-  if (words.length === 1) {
-    const mid = Math.ceil(clean.length / 2);
-    return [clean.slice(0, mid), clean.slice(mid)];
+  const tokens = clean.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+
+  const pushToken = (tok: string) => {
+    if (tok.length > maxLineChars) {
+      if (current) {
+        lines.push(current);
+        current = "";
+      }
+      for (let i = 0; i < tok.length; i += maxLineChars) {
+        lines.push(tok.slice(i, i + maxLineChars));
+      }
+      return;
+    }
+
+    const candidate = current ? `${current} ${tok}` : tok;
+    if (candidate.length <= maxLineChars) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = tok;
+    }
+  };
+
+  for (const token of tokens) {
+    pushToken(token);
   }
+  if (current) lines.push(current);
 
-  const targetHalf = Math.ceil(clean.length / 2);
-  let bestSplitIdx = 1;
-  let bestDiff = Infinity;
+  return lines.slice(0, maxLines);
+};
 
-  for (let i = 1; i < words.length; i++) {
-    const firstPart = words.slice(0, i).join(" ");
-    const diff = Math.abs(firstPart.length - targetHalf);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      bestSplitIdx = i;
+// 단어 타이밍 배열을 최대 2줄(각 12자 이내) 페이지 단위로 묶음
+type TimedWordItem = WordTiming & { index: number };
+
+const buildWordPages = (
+  words: WordTiming[],
+  maxLineChars: number = MAX_LINE_CHARS,
+  maxLines: number = MAX_LINES
+): TimedWordItem[][] => {
+  const valid = words
+    .map((w, idx) => ({
+      word: cleanCueSubtitleText(w.word),
+      startFrame: w.startFrame,
+      endFrame: w.endFrame,
+      index: idx,
+    }))
+    .filter((w) => w.word.length > 0);
+
+  if (valid.length === 0) return [];
+
+  const pages: TimedWordItem[][] = [];
+  let pageWords: TimedWordItem[] = [];
+  let line1Len = 0;
+  let line2Len = 0;
+  let onSecondLine = false;
+
+  for (const item of valid) {
+    const wLen = item.word.length;
+    const sep1 = line1Len > 0 ? 1 : 0;
+    const sep2 = line2Len > 0 ? 1 : 0;
+
+    if (!onSecondLine) {
+      if (line1Len + sep1 + wLen <= maxLineChars) {
+        line1Len += sep1 + wLen;
+        pageWords.push(item);
+      } else if (wLen <= maxLineChars) {
+        onSecondLine = true;
+        line2Len = wLen;
+        pageWords.push(item);
+      } else {
+        if (pageWords.length > 0) {
+          pages.push(pageWords);
+          pageWords = [];
+        }
+        line1Len = 0;
+        line2Len = 0;
+        onSecondLine = false;
+        pages.push([item]);
+      }
+    } else {
+      if (line2Len + sep2 + wLen <= maxLineChars) {
+        line2Len += sep2 + wLen;
+        pageWords.push(item);
+      } else {
+        pages.push(pageWords);
+        pageWords = [item];
+        line1Len = wLen;
+        line2Len = 0;
+        onSecondLine = false;
+      }
+    }
+
+    if (pages.length >= 20 && pageWords.length >= maxLines * 4) {
+      pages.push(pageWords);
+      pageWords = [];
+      line1Len = 0;
+      line2Len = 0;
+      onSecondLine = false;
     }
   }
 
-  return [
-    words.slice(0, bestSplitIdx).join(" "),
-    words.slice(bestSplitIdx).join(" "),
-  ];
+  if (pageWords.length > 0) {
+    pages.push(pageWords);
+  }
+
+  return pages;
+};
+
+const groupPageIntoTwoLines = (
+  pageWords: TimedWordItem[],
+  maxLineChars: number = MAX_LINE_CHARS
+): TimedWordItem[][] => {
+  const line1: TimedWordItem[] = [];
+  const line2: TimedWordItem[] = [];
+  let len1 = 0;
+  let len2 = 0;
+  let second = false;
+
+  for (const item of pageWords) {
+    const wLen = item.word.length;
+    const s1 = len1 > 0 ? 1 : 0;
+    const s2 = len2 > 0 ? 1 : 0;
+    if (!second && len1 + s1 + wLen <= maxLineChars) {
+      line1.push(item);
+      len1 += s1 + wLen;
+    } else {
+      second = true;
+      if (len2 + s2 + wLen <= maxLineChars || line2.length === 0) {
+        line2.push(item);
+        len2 += s2 + wLen;
+      }
+    }
+  }
+
+  return [line1, line2].filter((l) => l.length > 0);
 };
 
 const renderHighlightedText = (text: string) => {
@@ -254,8 +384,8 @@ const renderHighlightedText = (text: string) => {
   });
 };
 
-const renderSubtitleBlock = (text: string) => {
-  const lines = splitToBalancedTwoLines(text);
+const renderFallbackSubtitleBlock = (raw: string) => {
+  const lines = splitToStrictLines(raw, MAX_LINE_CHARS, MAX_LINES);
   return (
     <div
       style={{
@@ -268,6 +398,95 @@ const renderSubtitleBlock = (text: string) => {
       {lines.map((line, idx) => (
         <div key={idx} style={{ whiteSpace: "nowrap" }}>
           {renderHighlightedText(line)}
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const WordHighlightSubtitle: React.FC<{
+  words: WordTiming[];
+  frame: number;
+  fontSize: number;
+}> = ({ words, frame, fontSize }) => {
+  const pages = useMemo(() => buildWordPages(words), [words]);
+
+  if (pages.length === 0) return null;
+
+  let activeWordIdx = -1;
+  for (let i = 0; i < words.length; i++) {
+    if (frame >= words[i].startFrame && frame <= words[i].endFrame) {
+      activeWordIdx = i;
+      break;
+    }
+    if (frame > words[i].endFrame) {
+      activeWordIdx = i;
+    }
+  }
+
+  let activePage = pages[0];
+  if (activeWordIdx >= 0) {
+    const found = pages.find((pg) =>
+      pg.some((item) => item.index === activeWordIdx)
+    );
+    if (found) activePage = found;
+  }
+
+  const rows = groupPageIntoTwoLines(activePage);
+  const strokeOutline =
+    "-3px -3px 0 #0B0F19, 3px -3px 0 #0B0F19, -3px 3px 0 #0B0F19, 3px 3px 0 #0B0F19, 0 -3px 0 #0B0F19, 0 3px 0 #0B0F19, -3px 0 0 #0B0F19, 3px 0 0 #0B0F19, 0 8px 20px rgba(0,0,0,0.88)";
+
+  return (
+    <div
+      style={{
+        fontFamily,
+        fontSize,
+        fontWeight: 900,
+        lineHeight: 1.28,
+        textAlign: "center",
+        backgroundColor: "rgba(10, 15, 28, 0.72)",
+        borderRadius: 20,
+        padding: "14px 24px",
+        boxShadow: "0 10px 28px rgba(0, 0, 0, 0.5)",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: 6,
+      }}
+    >
+      {rows.map((rowWords, rowIdx) => (
+        <div
+          key={rowIdx}
+          style={{
+            display: "flex",
+            flexWrap: "nowrap",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 12,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {rowWords.map((item) => {
+            const isSpeaking = item.index === activeWordIdx;
+            const isPast = activeWordIdx >= 0 && item.index < activeWordIdx;
+            return (
+              <span
+                key={item.index}
+                style={{
+                  color: isSpeaking
+                    ? "#F4D03F"
+                    : isPast
+                    ? "#FFFFFF"
+                    : "rgba(255, 255, 255, 0.84)",
+                  transform: isSpeaking ? "scale(1.06)" : "scale(1)",
+                  display: "inline-block",
+                  textShadow: strokeOutline,
+                }}
+              >
+                {item.word}
+              </span>
+            );
+          })}
         </div>
       ))}
     </div>
@@ -927,7 +1146,8 @@ const SceneView: React.FC<{
   index: number;
   totalScenes: number;
   allScenesText: string;
-}> = ({ scene, index, totalScenes, allScenesText }) => {
+  enableWordHighlight: boolean;
+}> = ({ scene, index, totalScenes, allScenesText, enableWordHighlight }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const sceneDuration = Math.max(scene.durationInFrames, 1);
@@ -1002,7 +1222,10 @@ const SceneView: React.FC<{
     phaseFrameOffset === 1 ? Math.floor(cueDuration * 0.52) : 0;
   const overlayLocalFrame = Math.max(0, cueLocalFrame - phaseStartFrame);
 
-  const subtitleTop = isLastScene ? 960 : isFirstScene ? 1480 : 980;
+  // 마지막 씬은 CTA(bottom: 210) 위쪽 여백 확보, 본문은 화면 아래에서 25%(480px) 기준 배치
+  const subtitleBottom = isLastScene
+    ? SUBTITLE_BOTTOM_25_PCT + 135
+    : SUBTITLE_BOTTOM_25_PCT;
 
   const ctaPop = spring({
     frame: Math.max(0, frame - 8),
@@ -1017,11 +1240,21 @@ const SceneView: React.FC<{
     : "✨ 프로필 링크(litt.ly/maplestory_live) 확인";
 
   const displaySubtitleText = cleanCueSubtitleText(activeCue.text);
-  const subtitleFontSize = displaySubtitleText.length > 32 ? 46 : 52;
+  const subtitleFontSize = displaySubtitleText.length > 20 ? 44 : 50;
+
+  const hasValidWordTimings =
+    enableWordHighlight &&
+    !isFirstScene &&
+    Array.isArray(scene.words) &&
+    scene.words.length > 0 &&
+    scene.words.some((w) => cleanCueSubtitleText(w.word).length > 0);
 
   const backgroundOverlay = isFirstScene
     ? "linear-gradient(135deg, rgba(10,14,23,0.74) 0%, rgba(10,14,23,0.42) 55%, rgba(10,14,23,0.22) 100%), linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.12) 45%, rgba(0,0,0,0.72) 100%)"
     : "linear-gradient(to bottom, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.22) 34%, rgba(0,0,0,0.34) 66%, rgba(0,0,0,0.78) 100%)";
+
+  const strokeOutline =
+    "-3px -3px 0 #0B0F19, 3px -3px 0 #0B0F19, -3px 3px 0 #0B0F19, 3px 3px 0 #0B0F19, 0 -3px 0 #0B0F19, 0 3px 0 #0B0F19, -3px 0 0 #0B0F19, 3px 0 0 #0B0F19, 0 8px 20px rgba(0,0,0,0.88)";
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
@@ -1072,11 +1305,11 @@ const SceneView: React.FC<{
         <UiActionOverlay mode={uiMode} localFrame={overlayLocalFrame} />
       )}
 
-      {displaySubtitleText && (
+      {!isFirstScene && (hasValidWordTimings || displaySubtitleText) && (
         <div
           style={{
             position: "absolute",
-            top: subtitleTop,
+            bottom: subtitleBottom,
             left: 0,
             width: "100%",
             display: "flex",
@@ -1086,32 +1319,35 @@ const SceneView: React.FC<{
             zIndex: 3,
           }}
         >
-          <div
-            style={{
-              fontFamily,
-              fontSize: subtitleFontSize,
-              fontWeight: 900,
-              color: "#FFFFFF",
-              textAlign: "center",
-              lineHeight: 1.3,
-              maxWidth: 968,
-              wordBreak: "keep-all",
-              backgroundColor: isFirstScene
-                ? "transparent"
-                : "rgba(10, 15, 28, 0.68)",
-              borderRadius: isFirstScene ? 0 : 20,
-              padding: isFirstScene ? 0 : "14px 26px",
-              boxShadow: isFirstScene
-                ? "none"
-                : "0 10px 28px rgba(0, 0, 0, 0.45)",
-              transform: `translateY(${textY}px) scale(${textScale})`,
-              opacity: textOpacity,
-              textShadow:
-                "-3px -3px 0 #0B0F19, 3px -3px 0 #0B0F19, -3px 3px 0 #0B0F19, 3px 3px 0 #0B0F19, 0 8px 20px rgba(0,0,0,0.85)",
-            }}
-          >
-            {renderSubtitleBlock(displaySubtitleText)}
-          </div>
+          {hasValidWordTimings ? (
+            <WordHighlightSubtitle
+              words={scene.words!}
+              frame={frame}
+              fontSize={subtitleFontSize}
+            />
+          ) : (
+            <div
+              style={{
+                fontFamily,
+                fontSize: subtitleFontSize,
+                fontWeight: 900,
+                color: "#FFFFFF",
+                textAlign: "center",
+                lineHeight: 1.28,
+                maxWidth: 968,
+                wordBreak: "keep-all",
+                backgroundColor: "rgba(10, 15, 28, 0.72)",
+                borderRadius: 20,
+                padding: "14px 24px",
+                boxShadow: "0 10px 28px rgba(0, 0, 0, 0.5)",
+                transform: `translateY(${textY}px) scale(${textScale})`,
+                opacity: textOpacity,
+                textShadow: strokeOutline,
+              }}
+            >
+              {renderFallbackSubtitleBlock(displaySubtitleText)}
+            </div>
+          )}
         </div>
       )}
 
@@ -1119,7 +1355,7 @@ const SceneView: React.FC<{
         <div
           style={{
             position: "absolute",
-            bottom: 210,
+            bottom: 150,
             left: 0,
             width: "100%",
             display: "flex",
@@ -1158,6 +1394,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
   bgmFile,
   heroBadge = "캐나다 정착 실물정보",
   heroSubHook,
+  enableWordHighlight = true,
 }) => {
   const frame = useCurrentFrame();
   const { durationInFrames, fps } = useVideoConfig();
@@ -1228,6 +1465,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
               index={index}
               totalScenes={scenes.length}
               allScenesText={allScenesText}
+              enableWordHighlight={enableWordHighlight}
             />
           </Series.Sequence>
         ))}
