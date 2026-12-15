@@ -263,7 +263,6 @@ const splitToStrictLines = (
   return lines.slice(0, maxLines);
 };
 
-// 단어 타이밍 배열을 최대 2줄(각 12자 이내) 페이지 단위로 묶음
 type TimedWordItem = WordTiming & { index: number };
 
 const buildWordPages = (
@@ -1222,10 +1221,8 @@ const SceneView: React.FC<{
     phaseFrameOffset === 1 ? Math.floor(cueDuration * 0.52) : 0;
   const overlayLocalFrame = Math.max(0, cueLocalFrame - phaseStartFrame);
 
-  // 마지막 씬은 CTA(bottom: 210) 위쪽 여백 확보, 본문은 화면 아래에서 25%(480px) 기준 배치
-  const subtitleBottom = isLastScene
-    ? SUBTITLE_BOTTOM_25_PCT + 135
-    : SUBTITLE_BOTTOM_25_PCT;
+  // 모든 본문 씬 자막을 마지막 시나리오 자막 위치로 통일
+  const subtitleBottom = SUBTITLE_BOTTOM_25_PCT + 135;
 
   const ctaPop = spring({
     frame: Math.max(0, frame - 8),
@@ -1355,7 +1352,7 @@ const SceneView: React.FC<{
         <div
           style={{
             position: "absolute",
-            bottom: 150,
+            bottom: 110,
             left: 0,
             width: "100%",
             display: "flex",
