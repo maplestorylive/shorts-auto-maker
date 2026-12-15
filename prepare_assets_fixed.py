@@ -11,6 +11,8 @@ import urllib.parse
 import urllib.request
 import edge_tts
 
+from word_timings_helper import PROPS_OUTPUT_PATH, build_scene_words
+
 os.makedirs("public", exist_ok=True)
 
 raw_payload = os.environ.get("PAYLOAD_JSON", "").strip()
@@ -185,7 +187,6 @@ def extract_nanobanana_sources(payload_dict: dict) -> dict[int, str]:
     sources: dict[int, str] = {}
     script_obj = payload_dict.get("script") if isinstance(payload_dict.get("script"), dict) else {}
 
-    # 1) 배열 형태 지원: nanobanana_images / nanobanana_urls / image_urls (최대 6장)
     for key in ("nanobanana_images", "nanobanana_urls", "image_urls"):
         arr = payload_dict.get(key) or script_obj.get(key)
         if isinstance(arr, list):
@@ -193,7 +194,6 @@ def extract_nanobanana_sources(payload_dict: dict) -> dict[int, str]:
                 if isinstance(val, str) and val.strip():
                     sources[idx] = val.strip()
 
-    # 2) 개별 필드 형태 지원: nanobanana1~6 / nanobanana_url1~6 / image_url1~6
     for i in range(1, 7):
         for prefix in ("nanobanana", "nanobanana_url", "nanobanana_image", "image_url"):
             val = (
@@ -564,14 +564,12 @@ def should_prefer_generated_image(query: str, narration: str, index: int = 0) ->
 
 
 def fetch_media(query: str, index: int, min_duration: float, narration: str = "", nanobanana_src: str = ""):
-    # 1순위: 나노바나나3 이미지
     nb_file = try_fetch_nanobanana_image(nanobanana_src, index)
     if nb_file:
         return "image", nb_file
 
     primary_query = ensure_diverse_query(query, index)
 
-    # 2순위: 기존 Cloudflare FLUX & Pixabay 비상 백업
     if should_prefer_generated_image(primary_query, narration, index=index):
         ai_img = generate_cloudflare_flux_image(primary_query, index, narration=narration)
         if ai_img:
@@ -854,8 +852,14 @@ async def generate_audio_and_cues(
     duration_sec = get_duration(audio_path) + tail_padding_sec
     duration_frames = max(int(round(duration_sec * FPS)), 1)
     cues = build_cues_from_original_text(display_text, words, duration_frames)
+    word_timings = build_scene_words(
+        audio_path=audio_path,
+        display_text=display_text,
+        duration_frames=duration_frames,
+        fps=FPS,
+    )
 
-    return duration_sec, duration_frames, cues
+    return duration_sec, duration_frames, cues, word_timings
 
 
 async def main():
@@ -867,7 +871,6 @@ async def main():
     first_narration = normalize_text(script.get("narration1", "").strip())
     first_prompt = script.get("prompt1", "").strip()
 
-    # 6장 모드일 때: 1번 컷(대표 히어로 카드 전용) + 2~6번 컷(본문 1~5번 시나리오)
     if use_six_cut_mode:
         hero_audio_path = "public/audio_0.mp3"
         create_silent_audio(hero_audio_path, duration_sec=HERO_INTRO_SEC)
@@ -886,6 +889,7 @@ async def main():
             "mediaFile": hero_media_file,
             "durationInFrames": hero_frames,
             "cues": [{"text": "", "startFrame": 0, "endFrame": hero_frames}],
+            "words": [],
             "statLabel": None,
         })
 
@@ -899,14 +903,13 @@ async def main():
 
         tail_pad = 0.35 if i == 5 else 0.15
         audio_path = f"public/audio_{i}.mp3"
-        duration_sec, duration_frames, cues = await generate_audio_and_cues(
+        duration_sec, duration_frames, cues, word_timings = await generate_audio_and_cues(
             display_text=text,
             spoken_text=spoken_text,
             audio_path=audio_path,
             tail_padding_sec=tail_pad,
         )
 
-        # 6장 모드면 2~6번 이미지를 시나리오 1~5번에 매칭, 5장 이하면 기존 1~5번 매칭
         nb_index = (i + 1) if use_six_cut_mode else i
         media_type, media_file = fetch_media(
             prompt,
@@ -923,6 +926,7 @@ async def main():
             "mediaFile": media_file,
             "durationInFrames": duration_frames,
             "cues": cues,
+            "words": word_timings,
             "statLabel": infer_stat_label(text),
         })
 
@@ -936,7 +940,7 @@ async def main():
         "heroSubHook": normalize_text(data.get("hero_sub_hook", "")),
         "scenes": scenes,
     }
-    with open("public/props.json", "w", encoding="utf-8") as f:
+    with open(PROPS_OUTPUT_PATH, "w", encoding="utf-8") as f:
         json.dump(props, f, ensure_ascii=False, indent=2)
     print("에셋 생성 완료:", len(scenes), "개 장면")
 
