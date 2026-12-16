@@ -33,7 +33,9 @@ else:
         "prompt5": "notebook pen wooden desk",
     }
 
-VOICE = "en-US-AvaMultilingualNeural"
+VOICE = "ko-KR-SunHiNeural"
+PITCH = "+12Hz"
+RATE = "+12%"
 FPS = 30
 HERO_INTRO_SEC = 2.0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
@@ -95,6 +97,20 @@ TTS_PRONUNCIATION_MAP = {
     r"\beSIM\b": "이심",
     r"\bBRITA\b": "브리타",
     r"스테인리스": "스테인리스",
+    r"\bTelecom\s+Decision\b": "텔레콤 디시전",
+    r"\bNo\s+credit\s+checks?\b": "노 크레딧 체크",
+    r"\bPublic\s+Mobile\b": "퍼블릭 모바일",
+    r"\bVirgin\s+Plus\b": "버진 플러스",
+    r"\bAuto-?Pay\b": "오토페이",
+    r"\bSIM\s+fee\b": "심 피",
+    r"\bRogers\b": "로저스",
+    r"\bTELUS\b": "텔러스",
+    r"\bKoodo\b": "쿠도",
+    r"\bchatr\b": "채터",
+    r"\bBell\b": "벨",
+    r"\bCRTC\b": "씨알티씨",
+    r"\bCCTS\b": "씨씨티에스",
+    r"(\d+)\s*GB\b": r"\1기가",
 }
 
 BLOCKED_MEDIA_TERMS = [
@@ -866,7 +882,7 @@ async def generate_audio_and_cues(
     audio_path: str,
     tail_padding_sec: float = 0.15,
 ):
-    communicate = edge_tts.Communicate(spoken_text, VOICE, rate="+12%")
+    communicate = edge_tts.Communicate(spoken_text, VOICE, rate=RATE, pitch=PITCH)
     words = []
 
     with open(audio_path, "wb") as f:
