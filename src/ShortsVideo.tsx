@@ -65,8 +65,17 @@ type SubtitlePage = {
   words: WordTiming[];
 };
 
+const INK_DARK = "#2B1E16";
+const CREAM_CARD = "#FFFDF7";
+const ACCENT_RED = "#C92A2A";
+const ACCENT_SHADOW_RED = "#9E2A2B";
+const ACCENT_YELLOW = "#FFD400";
+
+const HIGHLIGHT_PATTERN =
+  /(\$\d[\d,.]*|\d+(?:,\d{3})*(?:\.\d+)?(?:%|원|달러|달러씩|달|일|개월|년|번|가지|GB|MB|명|건|점)?|CRTC|CCTS|CRA|IRCC|LMIA|TFSA|FHSA|RRSP|PR|NOC|CRS|PNP|LTB|GIC|eSIM|CAD|CPP|EI|Auto-Pay|Public Mobile|chatr|Bell|Rogers|TELUS)/gi;
+
 const HIGHLIGHT_REGEX =
-  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|차단|해지|한\s*번만\s*허용|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
+  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|차단|해지|한\s*번만\s*허용|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/gi;
 
 const HERO_STAT_REGEX =
   /(최대\s*\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))?|\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%)/i;
@@ -180,11 +189,6 @@ const cleanCueSubtitleText = (raw: string): string => {
     .trim();
 };
 
-// 마지막 내레이션 자막도 누락 없이 유지
-const sanitizeLastSceneSubtitle = (raw: string, _isLastScene: boolean): string => {
-  return cleanCueSubtitleText(raw);
-};
-
 const splitHeadlineTwoLines = (title: string): [string, string | null] => {
   const clean = title.replace(/\s+/g, " ").trim();
   if (!clean) return ["", null];
@@ -239,17 +243,37 @@ const extractBodyFrameParts = (
 };
 
 const renderBodyFirstLine = (text: string) => {
-  const re = new RegExp(BODY_STAT_REGEX.source, "g");
-  const parts = text.split(re);
+  const parts = text.split(new RegExp(BODY_STAT_REGEX.source, "g"));
   return parts.map((part, i) => {
     if (!part) return null;
     const isStat = new RegExp(`^${BODY_STAT_REGEX.source}$`).test(part);
     return isStat ? (
-      <span key={i} style={{ color: "#FFD400" }}>
+      <span key={i} style={{ color: ACCENT_YELLOW }}>
         {part}
       </span>
     ) : (
       <React.Fragment key={i}>{part}</React.Fragment>
+    );
+  });
+};
+
+const renderCardTitleText = (text: string) => {
+  const tokens = text.split(HIGHLIGHT_PATTERN);
+  return tokens.map((part, idx) => {
+    if (!part) return null;
+    HIGHLIGHT_PATTERN.lastIndex = 0;
+    const isHighlight = HIGHLIGHT_PATTERN.test(part);
+    HIGHLIGHT_PATTERN.lastIndex = 0;
+    return (
+      <span
+        key={idx}
+        style={{
+          color: isHighlight ? "#E6A800" : INK_DARK,
+          fontWeight: 900,
+        }}
+      >
+        {part}
+      </span>
     );
   });
 };
@@ -461,15 +485,14 @@ const splitTextIntoPages = (rawText: string): string[][] => {
 
 const buildSubtitlePagesWithTiming = (
   scene: SceneItem,
-  sceneDuration: number,
-  isLastScene: boolean
+  sceneDuration: number
 ): SubtitlePage[] => {
   const rawSource =
     scene.cues && scene.cues.length > 0
       ? scene.cues.map((c) => c.text).join(" ")
       : scene.text;
 
-  const sourceText = sanitizeLastSceneSubtitle(rawSource, isLastScene);
+  const sourceText = cleanCueSubtitleText(rawSource);
   const rawPages = splitTextIntoPages(sourceText);
   if (rawPages.length === 0) return [];
 
@@ -552,14 +575,13 @@ const buildSubtitlePagesWithTiming = (
   return basePages;
 };
 
-// 숫자·금액·핵심 키워드만 노란색(#FFD400) 강조
 const renderHighlightedText = (text: string) => {
-  const parts = text.split(HIGHLIGHT_REGEX);
+  const parts = text.split(new RegExp(HIGHLIGHT_REGEX.source, "gi"));
   return parts.map((part, i) => {
     if (!part) return null;
-    const isHighlight = new RegExp(`^${HIGHLIGHT_REGEX.source}$`).test(part);
+    const isHighlight = new RegExp(`^${HIGHLIGHT_REGEX.source}$`, "i").test(part);
     return isHighlight ? (
-      <span key={i} style={{ color: "#FFD400" }}>
+      <span key={i} style={{ color: ACCENT_YELLOW }}>
         {part}
       </span>
     ) : (
@@ -568,7 +590,6 @@ const renderHighlightedText = (text: string) => {
   });
 };
 
-// 어두운 배경 박스 없이 검은 외곽선 + 그림자만 적용
 const ActiveSubtitleView: React.FC<{
   page: SubtitlePage;
   fontSize: number;
@@ -637,6 +658,7 @@ const TogglePill: React.FC<{
   );
 };
 
+// 311.png 스타일 상단 필 배지 + 타이틀 카드 오버레이[span_1](start_span)[span_1](end_span)
 const HeroSampleOverlay: React.FC<{
   topTitle: string;
   firstSceneText?: string;
@@ -656,121 +678,101 @@ const HeroSampleOverlay: React.FC<{
     customSubHook
   );
 
-  const strokeShadow =
-    "-4px -4px 0 #0B0F19, 4px -4px 0 #0B0F19, -4px 4px 0 #0B0F19, 4px 4px 0 #0B0F19, 0 10px 24px rgba(0,0,0,0.75)";
-
   return (
     <div
       style={{
         position: "absolute",
-        top: 235,
-        left: 74,
-        right: 64,
+        top: 88,
+        left: 56,
+        right: 56,
         zIndex: 5,
         opacity: exitOpacity,
         fontFamily,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
       }}
     >
       <div
         style={{
-          display: "flex",
-          alignItems: "stretch",
-          gap: 24,
+          backgroundColor: ACCENT_RED,
+          color: CREAM_CARD,
+          border: `4px solid ${INK_DARK}`,
+          borderRadius: 999,
+          padding: "10px 28px",
+          fontSize: 28,
+          fontWeight: 800,
+          letterSpacing: "-0.3px",
+          boxShadow: `0 5px 0 ${INK_DARK}`,
+          marginBottom: -18,
+          zIndex: 6,
+          whiteSpace: "nowrap",
+        }}
+      >
+        {badgeText}
+      </div>
+
+      <div
+        style={{
+          width: "100%",
+          backgroundColor: CREAM_CARD,
+          border: `5px solid ${INK_DARK}`,
+          borderRadius: 28,
+          padding: "34px 28px 24px",
+          boxShadow: `8px 10px 0 ${ACCENT_SHADOW_RED}`,
+          textAlign: "center",
+          wordBreak: "keep-all",
         }}
       >
         <div
           style={{
-            width: 8,
-            borderRadius: 999,
-            backgroundColor: "#D92B2B",
-            flexShrink: 0,
-            boxShadow: "0 4px 14px rgba(217, 43, 43, 0.45)",
-          }}
-        />
-
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 14,
-            wordBreak: "keep-all",
+            fontSize: 60,
+            fontWeight: 900,
+            lineHeight: 1.15,
+            letterSpacing: "-1.2px",
+            color: INK_DARK,
           }}
         >
-          <div
-            style={{
-              fontSize: 30,
-              fontWeight: 700,
-              color: "#FFFDF7",
-              letterSpacing: "-0.3px",
-              lineHeight: 1.25,
-              textShadow:
-                "-2px -2px 0 rgba(11,15,25,0.9), 2px -2px 0 rgba(11,15,25,0.9), -2px 2px 0 rgba(11,15,25,0.9), 2px 2px 0 rgba(11,15,25,0.9)",
-            }}
-          >
-            {badgeText}
-          </div>
-
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 6,
-            }}
-          >
-            {mainLines.map((line, idx) => (
-              <div
-                key={idx}
-                style={{
-                  fontSize: 82,
-                  fontWeight: 900,
-                  color: "#FFFFFF",
-                  lineHeight: 1.12,
-                  letterSpacing: "-1.5px",
-                  textShadow: strokeShadow,
-                }}
-              >
-                {line}
-              </div>
-            ))}
-          </div>
-
-          {accentStat && (
-            <div
-              style={{
-                fontSize: 84,
-                fontWeight: 900,
-                color: "#FFD400",
-                lineHeight: 1.12,
-                letterSpacing: "-1.2px",
-                textShadow: strokeShadow,
-              }}
-            >
-              {accentStat}
-            </div>
-          )}
-
-          {subHook && (
-            <div
-              style={{
-                fontSize: 34,
-                fontWeight: 800,
-                color: "#FFFDF7",
-                lineHeight: 1.32,
-                marginTop: 4,
-                maxWidth: 860,
-                textShadow:
-                  "-3px -3px 0 #0B0F19, 3px -3px 0 #0B0F19, -3px 3px 0 #0B0F19, 3px 3px 0 #0B0F19, 0 8px 18px rgba(0,0,0,0.7)",
-              }}
-            >
-              {subHook}
-            </div>
-          )}
+          {mainLines.map((line, idx) => (
+            <div key={idx}>{renderCardTitleText(line)}</div>
+          ))}
         </div>
+
+        {accentStat && (
+          <div
+            style={{
+              marginTop: 6,
+              fontSize: 58,
+              fontWeight: 900,
+              color: "#E6A800",
+              lineHeight: 1.15,
+              letterSpacing: "-1px",
+            }}
+          >
+            {accentStat}
+          </div>
+        )}
+
+        {subHook && (
+          <div
+            style={{
+              marginTop: 12,
+              fontSize: 27,
+              fontWeight: 700,
+              color: "#5C4738",
+              lineHeight: 1.3,
+              letterSpacing: "-0.4px",
+            }}
+          >
+            {subHook}
+          </div>
+        )}
       </div>
     </div>
   );
 };
 
+// 본문 구간 상단 카드형 헤더 (311.png 인포그래픽 톤 유지)[span_2](start_span)[span_2](end_span)
 const BodyCornerFrameHeader: React.FC<{
   topicLabel: string;
   stepText: string;
@@ -779,14 +781,7 @@ const BodyCornerFrameHeader: React.FC<{
   scale: number;
   opacity: number;
 }> = ({ topicLabel, stepText, line1, line2, scale, opacity }) => {
-  const bracketColor = "#FFFFFF";
-  const bracketThickness = 3;
-  const bracketLength = 34;
-
-  const textShadowOutline =
-    "-2px -2px 0 #0B0F19, 2px -2px 0 #0B0F19, -2px 2px 0 #0B0F19, 2px 2px 0 #0B0F19, 0 -2px 0 #0B0F19, 0 2px 0 #0B0F19, -2px 0 0 #0B0F19, 2px 0 0 #0B0F19, 0 6px 14px rgba(0,0,0,0.85)";
-
-  const line1FontSize = line1.length > 22 ? 26 : line1.length > 17 ? 28 : 30;
+  const line1FontSize = line1.length > 22 ? 25 : line1.length > 17 ? 27 : 29;
   const line2FontSize =
     line2 && line2.length > 18 ? 28 : line2 && line2.length > 13 ? 31 : 34;
 
@@ -794,9 +789,9 @@ const BodyCornerFrameHeader: React.FC<{
     <div
       style={{
         position: "absolute",
-        top: 165,
-        left: 74,
-        right: 74,
+        top: 96,
+        left: 64,
+        right: 64,
         zIndex: 5,
         opacity,
         transform: `scale(${scale})`,
@@ -807,90 +802,41 @@ const BodyCornerFrameHeader: React.FC<{
     >
       <div
         style={{
-          position: "relative",
-          padding: "20px 26px 24px",
-          boxSizing: "border-box",
-          overflow: "hidden",
+          backgroundColor: CREAM_CARD,
+          border: `4px solid ${INK_DARK}`,
+          borderRadius: 24,
+          padding: "18px 24px 20px",
+          boxShadow: `6px 8px 0 ${ACCENT_SHADOW_RED}`,
+          wordBreak: "keep-all",
         }}
       >
-        <div
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            width: bracketLength,
-            height: bracketLength,
-            borderTop: `${bracketThickness}px solid ${bracketColor}`,
-            borderLeft: `${bracketThickness}px solid ${bracketColor}`,
-            borderTopLeftRadius: 4,
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            top: 0,
-            right: 0,
-            width: bracketLength,
-            height: bracketLength,
-            borderTop: `${bracketThickness}px solid ${bracketColor}`,
-            borderRight: `${bracketThickness}px solid ${bracketColor}`,
-            borderTopRightRadius: 4,
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            bottom: 0,
-            left: 0,
-            width: bracketLength,
-            height: bracketLength,
-            borderBottom: `${bracketThickness}px solid ${bracketColor}`,
-            borderLeft: `${bracketThickness}px solid ${bracketColor}`,
-            borderBottomLeftRadius: 4,
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            bottom: 0,
-            right: 0,
-            width: bracketLength,
-            height: bracketLength,
-            borderBottom: `${bracketThickness}px solid ${bracketColor}`,
-            borderRight: `${bracketThickness}px solid ${bracketColor}`,
-            borderBottomRightRadius: 4,
-          }}
-        />
-
         <div
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            marginBottom: 10,
+            marginBottom: 8,
             gap: 12,
           }}
         >
           <span
             style={{
-              fontSize: 20,
-              fontWeight: 800,
-              color: "#FFD400",
-              letterSpacing: "0.8px",
+              fontSize: 19,
+              fontWeight: 900,
+              color: ACCENT_RED,
+              letterSpacing: "0.6px",
               lineHeight: 1.2,
-              textShadow: textShadowOutline,
             }}
           >
             {topicLabel}
           </span>
           <span
             style={{
-              fontSize: 20,
+              fontSize: 19,
               fontWeight: 800,
-              color: "#FFFFFF",
-              letterSpacing: "0.8px",
+              color: INK_DARK,
+              letterSpacing: "0.6px",
               lineHeight: 1.2,
-              textShadow: textShadowOutline,
             }}
           >
             {stepText}
@@ -903,17 +849,15 @@ const BodyCornerFrameHeader: React.FC<{
             flexDirection: "column",
             alignItems: "flex-start",
             gap: 6,
-            wordBreak: "keep-all",
           }}
         >
           <div
             style={{
               fontSize: line1FontSize,
-              fontWeight: 700,
-              color: "#FFFFFF",
-              lineHeight: 1.25,
+              fontWeight: 800,
+              color: INK_DARK,
+              lineHeight: 1.24,
               letterSpacing: "-0.4px",
-              textShadow: textShadowOutline,
             }}
           >
             {renderBodyFirstLine(line1)}
@@ -932,21 +876,19 @@ const BodyCornerFrameHeader: React.FC<{
                 style={{
                   fontSize: line2FontSize,
                   fontWeight: 900,
-                  color: "#FFD400",
+                  color: "#E6A800",
                   lineHeight: 1.2,
                   letterSpacing: "-0.5px",
-                  textShadow: textShadowOutline,
                 }}
               >
                 {line2}
               </div>
               <div
                 style={{
-                  width: 116,
+                  width: 96,
                   height: 4,
-                  backgroundColor: "#D92B2B",
+                  backgroundColor: ACCENT_RED,
                   borderRadius: 999,
-                  boxShadow: "0 3px 10px rgba(217, 43, 43, 0.5)",
                 }}
               />
             </div>
@@ -1431,10 +1373,8 @@ const SceneView: React.FC<{
   scene: SceneItem;
   index: number;
   totalScenes: number;
-  allScenesText: string;
-}> = ({ scene, index, totalScenes, allScenesText }) => {
+}> = ({ scene, index, totalScenes }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
   const sceneDuration = Math.max(scene.durationInFrames, 1);
   const isFirstScene = index === 0;
   const isLastScene = index === totalScenes - 1;
@@ -1451,8 +1391,8 @@ const SceneView: React.FC<{
       });
 
   const subtitlePages = useMemo(
-    () => buildSubtitlePagesWithTiming(scene, sceneDuration, isLastScene),
-    [scene, sceneDuration, isLastScene]
+    () => buildSubtitlePagesWithTiming(scene, sceneDuration),
+    [scene, sceneDuration]
   );
 
   const activePageIndex = subtitlePages.findIndex(
@@ -1505,22 +1445,8 @@ const SceneView: React.FC<{
     phaseFrameOffset === 1 ? Math.floor(pageDuration * 0.52) : 0;
   const overlayLocalFrame = Math.max(0, pageLocalFrame - phaseStartFrame);
 
-  // 화면 아래쪽 약 25% 지점(마지막 씬은 하단 CTA와 간격 확보)
-  const subtitleBottom = isLastScene
-    ? SUBTITLE_BOTTOM_25_PCT + 48
-    : SUBTITLE_BOTTOM_25_PCT;
-
-  const ctaPop = spring({
-    frame: Math.max(0, frame - 8),
-    fps,
-    config: { damping: 16, stiffness: 170, mass: 0.75 },
-  });
-  const ctaY = interpolate(ctaPop, [0, 1], [32, 0]);
-
-  const isEssentialTopic = ESSENTIAL_ITEM_REGEX.test(allScenesText);
-  const lastCtaLabel = isEssentialTopic
-    ? "🍁 프로필 링크(litt.ly/maplestory_live) 확인"
-    : "✨ 프로필 링크(litt.ly/maplestory_live) 확인";
+  // 모든 씬(마지막 씬 포함) 동일하게 하단 약 25% 지점에 자막 배치
+  const subtitleBottom = SUBTITLE_BOTTOM_25_PCT;
 
   const maxLineLen = resolvedPage
     ? Math.max(...resolvedPage.lines.map((l) => l.length), 0)
@@ -1528,8 +1454,8 @@ const SceneView: React.FC<{
   const subtitleFontSize = maxLineLen > 12 ? 58 : 66;
 
   const backgroundOverlay = isFirstScene
-    ? "linear-gradient(135deg, rgba(10,14,23,0.68) 0%, rgba(10,14,23,0.36) 55%, rgba(10,14,23,0.18) 100%), linear-gradient(to bottom, rgba(0,0,0,0.3) 0%, rgba(0,0,0,0.1) 45%, rgba(0,0,0,0.65) 100%)"
-    : "linear-gradient(to bottom, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.16) 35%, rgba(0,0,0,0.25) 68%, rgba(0,0,0,0.68) 100%)";
+    ? "linear-gradient(to bottom, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.08) 45%, rgba(0,0,0,0.62) 100%)"
+    : "linear-gradient(to bottom, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.1) 40%, rgba(0,0,0,0.68) 100%)";
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
@@ -1595,40 +1521,6 @@ const SceneView: React.FC<{
           }}
         >
           <ActiveSubtitleView page={resolvedPage} fontSize={subtitleFontSize} />
-        </div>
-      )}
-
-      {isLastScene && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: 92,
-            left: 0,
-            width: "100%",
-            display: "flex",
-            justifyContent: "center",
-            padding: "0 64px",
-            boxSizing: "border-box",
-            transform: `translateY(${ctaY}px)`,
-            opacity: ctaPop,
-            zIndex: 4,
-          }}
-        >
-          <div
-            style={{
-              fontFamily,
-              backgroundColor: "#FFD400",
-              color: "#111111",
-              fontSize: 32,
-              fontWeight: 900,
-              padding: "16px 32px",
-              borderRadius: 999,
-              textAlign: "center",
-              boxShadow: "0 10px 26px rgba(0,0,0,0.5)",
-            }}
-          >
-            {lastCtaLabel}
-          </div>
         </div>
       )}
     </AbsoluteFill>
@@ -1722,7 +1614,6 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
               scene={scene}
               index={index}
               totalScenes={scenes.length}
-              allScenesText={allScenesText}
             />
           </Series.Sequence>
         ))}
@@ -1762,7 +1653,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
           style={{
             width: `${progress}%`,
             height: "100%",
-            backgroundColor: "#FFD400",
+            backgroundColor: ACCENT_YELLOW,
           }}
         />
       </div>
