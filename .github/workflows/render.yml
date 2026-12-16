@@ -96,44 +96,78 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL_1 }}
-          TOP_TITLE: ${{ github.event.client_payload.top_title || '캐나다 정착 필수 팁' }}
-          CAPTION: ${{ github.event.client_payload.caption || '' }}
-          YT_DESCRIPTION: ${{ github.event.client_payload.yt_description || '' }}
-          THREADS_POST: ${{ github.event.client_payload.threads_post || '' }}
-          THREADS_REPLY: ${{ github.event.client_payload.threads_reply || '' }}
+          PAYLOAD_JSON: ${{ toJson(github.event.client_payload) }}
         run: |
           TAG="video-$(date +%Y%m%d-%H%M%S)"
           gh release create "$TAG" out/video.mp4 --title "$TAG" --notes "Auto-generated shorts"
-          VIDEO_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/video.mp4"
-          jq -n \
-            --arg url "$VIDEO_URL" \
-            --arg title "$TOP_TITLE" \
-            --arg caption "$CAPTION" \
-            --arg yt_desc "$YT_DESCRIPTION" \
-            --arg t_post "$THREADS_POST" \
-            --arg t_reply "$THREADS_REPLY" \
-            '{video_url: $url, top_title: $title, caption: $caption, yt_description: $yt_desc, threads_post: $t_post, threads_reply: $t_reply}' | \
-            curl -sS -f -X POST "$MAKE_WEBHOOK_URL" -H "Content-Type: application/json" -d @-
+          export VIDEO_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/video.mp4"
+          python3 - <<'PY' | curl -sS -f -X POST "$MAKE_WEBHOOK_URL" -H "Content-Type: application/json" -d @-
+          import json
+          import os
+          import re
+
+          raw = os.environ.get("PAYLOAD_JSON", "").strip()
+          p = json.loads(raw) if raw and raw not in ("null", "{}") else {}
+
+          def fix_newlines(val):
+              if not isinstance(val, str):
+                  return ""
+              s = val.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\r\n", "\n").replace("\r", "\n")
+              if "\n" not in s:
+                  s = s.replace("  ", "\n\n")
+                  s = re.sub(r"\s*\[체크리스트\]\s*", "\n\n[체크리스트]\n", s)
+                  s = re.sub(r"\s+(?=\d+\.\s)", "\n", s)
+                  s = re.sub(r"\s*(?=📌|🔗|👉)", "\n\n", s)
+                  s = re.sub(r"\s+(?=#)", "\n\n", s)
+              return re.sub(r"\n{3,}", "\n\n", s).strip()
+
+          body = {
+              "video_url": os.environ.get("VIDEO_URL", ""),
+              "top_title": p.get("top_title") or "캐나다 정착 필수 팁",
+              "caption": fix_newlines(p.get("caption", "")),
+              "yt_description": fix_newlines(p.get("yt_description", "")),
+              "threads_post": fix_newlines(p.get("threads_post", "")),
+              "threads_reply": fix_newlines(p.get("threads_reply", "")),
+          }
+          print(json.dumps(body, ensure_ascii=False))
+          PY
 
       - name: Publish Video & Notify Make.com (Account 2)
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL_2 }}
-          TOP_TITLE: ${{ github.event.client_payload.top_title || '캐나다 정착 필수 팁' }}
-          CAPTION: ${{ github.event.client_payload.caption || '' }}
-          YT_DESCRIPTION: ${{ github.event.client_payload.yt_description || '' }}
-          THREADS_POST: ${{ github.event.client_payload.threads_post || '' }}
-          THREADS_REPLY: ${{ github.event.client_payload.threads_reply || '' }}
+          PAYLOAD_JSON: ${{ toJson(github.event.client_payload) }}
         run: |
           LATEST_TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
-          VIDEO_URL="https://github.com/${{ github.repository }}/releases/download/${LATEST_TAG}/video.mp4"
-          jq -n \
-            --arg url "$VIDEO_URL" \
-            --arg title "$TOP_TITLE" \
-            --arg caption "$CAPTION" \
-            --arg yt_desc "$YT_DESCRIPTION" \
-            --arg t_post "$THREADS_POST" \
-            --arg t_reply "$THREADS_REPLY" \
-            '{video_url: $url, top_title: $title, caption: $caption, yt_description: $yt_desc, threads_post: $t_post, threads_reply: $t_reply}' | \
-            curl -sS -f -X POST "$MAKE_WEBHOOK_URL" -H "Content-Type: application/json" -d @-
+          export VIDEO_URL="https://github.com/${{ github.repository }}/releases/download/${LATEST_TAG}/video.mp4"
+          python3 - <<'PY' | curl -sS -f -X POST "$MAKE_WEBHOOK_URL" -H "Content-Type: application/json" -d @-
+          import json
+          import os
+          import re
+
+          raw = os.environ.get("PAYLOAD_JSON", "").strip()
+          p = json.loads(raw) if raw and raw not in ("null", "{}") else {}
+
+          def fix_newlines(val):
+              if not isinstance(val, str):
+                  return ""
+              s = val.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\r\n", "\n").replace("\r", "\n")
+              if "\n" not in s:
+                  s = s.replace("  ", "\n\n")
+                  s = re.sub(r"\s*\[체크리스트\]\s*", "\n\n[체크리스트]\n", s)
+                  s = re.sub(r"\s+(?=\d+\.\s)", "\n", s)
+                  s = re.sub(r"\s*(?=📌|🔗|👉)", "\n\n", s)
+                  s = re.sub(r"\s+(?=#)", "\n\n", s)
+              return re.sub(r"\n{3,}", "\n\n", s).strip()
+
+          body = {
+              "video_url": os.environ.get("VIDEO_URL", ""),
+              "top_title": p.get("top_title") or "캐나다 정착 필수 팁",
+              "caption": fix_newlines(p.get("caption", "")),
+              "yt_description": fix_newlines(p.get("yt_description", "")),
+              "threads_post": fix_newlines(p.get("threads_post", "")),
+              "threads_reply": fix_newlines(p.get("threads_reply", "")),
+          }
+          print(json.dumps(body, ensure_ascii=False))
+          PY
