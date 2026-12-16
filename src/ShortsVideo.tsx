@@ -56,11 +56,22 @@ type UiOverlayMode =
   | "allow_once_toggle"
   | "bank_link_off_toggle";
 
+type SubtitlePage = {
+  id: number;
+  lines: string[];
+  startFrame: number;
+  endFrame: number;
+  words: WordTiming[];
+};
+
 const HIGHLIGHT_REGEX =
   /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|차단|해지|한\s*번만\s*허용|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/g;
 
 const HERO_STAT_REGEX =
   /(최대\s*\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))?|\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%)/i;
+
+const BODY_STAT_REGEX =
+  /((?:최대\s*)?\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|종|건|개|배|명|년|월|일|주|개월|시간|분|초|%|V|CAD|USD|KRW))?)/;
 
 const ESSENTIAL_ITEM_REGEX =
   /(보조배터리|돼지코|멀티탭|정수기|브리타|가습기|스테인리스|송금|Wise|와이즈|유심|eSIM)/i;
@@ -89,8 +100,10 @@ const ALLOW_ONCE_TOGGLE_REGEX =
 const UNCHECK_UI_REGEX =
   /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄세요)/i;
 
-const MAX_LINE_CHARS = 12;
+const MAX_LINE_CHARS = 18;
 const MAX_LINES = 2;
+const MAX_PAGE_CHARS = 34; // 2줄 이내로 자연스럽게 들어가면 억지로 쪼개지 않음
+const MIN_SUBTITLE_FRAMES = 24; // 최소 약 0.8초(30fps 기준) 유지
 const SUBTITLE_BOTTOM_25_PCT = 480; // 1920px * 0.25
 
 const getTopicLabel = (title: string, allText: string): string => {
@@ -183,6 +196,56 @@ const splitHeadlineTwoLines = (title: string): [string, string | null] => {
   return [clean, null];
 };
 
+// 2~6번 본문 제목: 첫째 줄 흰색(숫자만 노란색), 둘째 줄 노란색
+const extractBodyFrameParts = (
+  topTitle: string,
+  scene: SceneItem
+): {
+  line1: string;
+  line2: string | null;
+} => {
+  const cleanTitle = topTitle.replace(/\s+/g, " ").trim();
+  const [raw1, raw2] = splitHeadlineTwoLines(cleanTitle);
+
+  if (raw2) {
+    return { line1: raw1, line2: raw2 };
+  }
+
+  const statMatch = raw1.match(HERO_STAT_REGEX);
+  if (statMatch && statMatch[0]) {
+    const statText = statMatch[0].trim();
+    const restText = raw1.replace(statMatch[0], "").replace(/\s+/g, " ").trim();
+    if (restText && statText) {
+      return { line1: restText, line2: statText };
+    }
+  }
+
+  if (scene.statLabel) {
+    const numMatch = scene.text.match(HERO_STAT_REGEX);
+    if (numMatch && numMatch[0]) {
+      return { line1: raw1, line2: numMatch[0].trim() };
+    }
+  }
+
+  return { line1: raw1, line2: null };
+};
+
+const renderBodyFirstLine = (text: string) => {
+  const re = new RegExp(BODY_STAT_REGEX.source, "g");
+  const parts = text.split(re);
+  return parts.map((part, i) => {
+    if (!part) return null;
+    const isStat = new RegExp(`^${BODY_STAT_REGEX.source}$`).test(part);
+    return isStat ? (
+      <span key={i} style={{ color: "#FFD400" }}>
+        {part}
+      </span>
+    ) : (
+      <React.Fragment key={i}>{part}</React.Fragment>
+    );
+  });
+};
+
 const extractHeroParts = (
   topTitle: string,
   firstSceneText?: string,
@@ -221,151 +284,231 @@ const extractHeroParts = (
   };
 };
 
-// 최대 2줄, 한 줄 최대 12자 규칙으로 문자열 분할
-const splitToStrictLines = (
-  raw: string,
-  maxLineChars: number = MAX_LINE_CHARS,
-  maxLines: number = MAX_LINES
-): string[] => {
-  const clean = cleanCueSubtitleText(raw);
-  if (!clean) return [];
+// 숫자와 단위가 분리되지 않도록 토큰을 묶는다 (예: "3만 원", "12월 30일", "1532-1000", "$679")
+const tokenizeMeaningChunks = (raw: string): string[] => {
+  const cleaned = cleanCueSubtitleText(raw);
+  if (!cleaned) return [];
 
-  const tokens = clean.split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let current = "";
+  const unitFollower =
+    /^(원|달러|만|억|종|건|개|배|명|년|월|일|주|개월|시간|분|초|%|V|CAD|USD|KRW|에서|부터|까지|만도|원도|달러도|은|는|이|가|을|를|의|에|로|으로|도|만|부터|까지|마다|씩|짜리)$/;
+  const numberLike = /^(\$?\d[\d,.:-]*)$/;
 
-  const pushToken = (tok: string) => {
-    if (tok.length > maxLineChars) {
-      if (current) {
-        lines.push(current);
-        current = "";
-      }
-      for (let i = 0; i < tok.length; i += maxLineChars) {
-        lines.push(tok.slice(i, i + maxLineChars));
-      }
-      return;
-    }
+  const rawTokens = cleaned.split(/\s+/).filter(Boolean);
+  const merged: string[] = [];
 
-    const candidate = current ? `${current} ${tok}` : tok;
-    if (candidate.length <= maxLineChars) {
-      current = candidate;
+  for (let i = 0; i < rawTokens.length; i++) {
+    const tok = rawTokens[i];
+    if (
+      merged.length > 0 &&
+      numberLike.test(merged[merged.length - 1]) &&
+      unitFollower.test(tok)
+    ) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${tok}`;
     } else {
-      if (current) lines.push(current);
-      current = tok;
+      merged.push(tok);
     }
-  };
-
-  for (const token of tokens) {
-    pushToken(token);
   }
-  if (current) lines.push(current);
 
-  return lines.slice(0, maxLines);
+  return merged;
 };
 
-type TimedWordItem = WordTiming & { index: number };
+// 의미 덩어리 배열을 2줄(각 줄 MAX_LINE_CHARS 이내)로 균형 배치
+const layoutTokensIntoTwoLines = (tokens: string[]): string[] | null => {
+  if (tokens.length === 0) return [];
+  const full = tokens.join(" ");
+  if (full.length <= MAX_LINE_CHARS) {
+    return [full];
+  }
+  if (tokens.length === 1) {
+    return full.length <= MAX_LINE_CHARS + 4 ? [full] : null;
+  }
 
-const buildWordPages = (
-  words: WordTiming[],
-  maxLineChars: number = MAX_LINE_CHARS,
-  maxLines: number = MAX_LINES
-): TimedWordItem[][] => {
-  const valid = words
-    .map((w, idx) => ({
-      word: cleanCueSubtitleText(w.word),
-      startFrame: w.startFrame,
-      endFrame: w.endFrame,
-      index: idx,
-    }))
-    .filter((w) => w.word.length > 0);
+  let bestSplit = -1;
+  let bestScore = Infinity;
 
-  if (valid.length === 0) return [];
-
-  const pages: TimedWordItem[][] = [];
-  let pageWords: TimedWordItem[] = [];
-  let line1Len = 0;
-  let line2Len = 0;
-  let onSecondLine = false;
-
-  for (const item of valid) {
-    const wLen = item.word.length;
-    const sep1 = line1Len > 0 ? 1 : 0;
-    const sep2 = line2Len > 0 ? 1 : 0;
-
-    if (!onSecondLine) {
-      if (line1Len + sep1 + wLen <= maxLineChars) {
-        line1Len += sep1 + wLen;
-        pageWords.push(item);
-      } else if (wLen <= maxLineChars) {
-        onSecondLine = true;
-        line2Len = wLen;
-        pageWords.push(item);
-      } else {
-        if (pageWords.length > 0) {
-          pages.push(pageWords);
-          pageWords = [];
-        }
-        line1Len = 0;
-        line2Len = 0;
-        onSecondLine = false;
-        pages.push([item]);
+  for (let i = 1; i < tokens.length; i++) {
+    const l1 = tokens.slice(0, i).join(" ");
+    const l2 = tokens.slice(i).join(" ");
+    if (l1.length <= MAX_LINE_CHARS && l2.length <= MAX_LINE_CHARS) {
+      // 아랫줄이 너무 짧은 꼬리(3자 이하)가 되지 않도록 가중치 부여
+      const shortTailPenalty = l2.length <= 3 ? 20 : 0;
+      const diff = Math.abs(l1.length - l2.length) + shortTailPenalty;
+      if (diff < bestScore) {
+        bestScore = diff;
+        bestSplit = i;
       }
-    } else {
-      if (line2Len + sep2 + wLen <= maxLineChars) {
-        line2Len += sep2 + wLen;
-        pageWords.push(item);
-      } else {
-        pages.push(pageWords);
-        pageWords = [item];
-        line1Len = wLen;
-        line2Len = 0;
-        onSecondLine = false;
-      }
-    }
-
-    if (pages.length >= 20 && pageWords.length >= maxLines * 4) {
-      pages.push(pageWords);
-      pageWords = [];
-      line1Len = 0;
-      line2Len = 0;
-      onSecondLine = false;
     }
   }
 
-  if (pageWords.length > 0) {
-    pages.push(pageWords);
+  if (bestSplit > 0) {
+    return [
+      tokens.slice(0, bestSplit).join(" "),
+      tokens.slice(bestSplit).join(" "),
+    ];
+  }
+
+  return null;
+};
+
+// 1) 문장(., ?, !) 단위 분리 -> 2) 2줄 이내면 통째 표시 -> 3) 긴 문장만 쉼표·의미 덩어리로 분할
+const splitTextIntoPages = (rawText: string): string[][] => {
+  const cleaned = cleanCueSubtitleText(rawText);
+  if (!cleaned) return [];
+
+  const sentences = cleaned
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const pages: string[][] = [];
+
+  for (const sentence of sentences) {
+    const sentenceTokens = tokenizeMeaningChunks(sentence);
+    const wholeSentenceLines =
+      sentence.length <= MAX_PAGE_CHARS
+        ? layoutTokensIntoTwoLines(sentenceTokens)
+        : null;
+
+    // 한 문장이 2줄 안에 자연스럽게 들어가면 억지로 끊지 않고 한 화면에 표시
+    if (wholeSentenceLines) {
+      pages.push(wholeSentenceLines);
+      continue;
+    }
+
+    // 한 화면에 다 안 들어가는 긴 문장만 쉼표(,) 및 의미 덩어리 경계에서 나눈다
+    const clauses = sentence
+      .split(/(?<=,)\s+/)
+      .map((c) => c.trim())
+      .filter(Boolean);
+
+    for (const clause of clauses) {
+      const clauseTokens = tokenizeMeaningChunks(clause);
+      const wholeClauseLines =
+        clause.length <= MAX_PAGE_CHARS
+          ? layoutTokensIntoTwoLines(clauseTokens)
+          : null;
+
+      if (wholeClauseLines) {
+        pages.push(wholeClauseLines);
+        continue;
+      }
+
+      // 쉼표로 나눈 절조차 2줄을 넘길 때만 의미 덩어리 단위로 2줄씩 묶는다
+      let bucket: string[] = [];
+      for (const tok of clauseTokens) {
+        const candidate = [...bucket, tok];
+        if (layoutTokensIntoTwoLines(candidate)) {
+          bucket = candidate;
+        } else {
+          const flushed = layoutTokensIntoTwoLines(bucket);
+          if (flushed) pages.push(flushed);
+          bucket = [tok];
+        }
+      }
+      if (bucket.length > 0) {
+        const lastFlushed = layoutTokensIntoTwoLines(bucket);
+        if (lastFlushed) {
+          pages.push(lastFlushed);
+        } else {
+          pages.push([bucket.join(" ")]);
+        }
+      }
+    }
   }
 
   return pages;
 };
 
-const groupPageIntoTwoLines = (
-  pageWords: TimedWordItem[],
-  maxLineChars: number = MAX_LINE_CHARS
-): TimedWordItem[][] => {
-  const line1: TimedWordItem[] = [];
-  const line2: TimedWordItem[] = [];
-  let len1 = 0;
-  let len2 = 0;
-  let second = false;
+// 현재 화면 자막 페이지에 해당하는 단어 타이밍만 추출해 현재 페이지 내에서만 하이라이트가 움직이도록 구성
+const buildSubtitlePagesWithTiming = (
+  scene: SceneItem,
+  sceneDuration: number
+): SubtitlePage[] => {
+  const sourceText =
+    scene.cues && scene.cues.length > 0
+      ? scene.cues.map((c) => c.text).join(" ")
+      : scene.text;
 
-  for (const item of pageWords) {
-    const wLen = item.word.length;
-    const s1 = len1 > 0 ? 1 : 0;
-    const s2 = len2 > 0 ? 1 : 0;
-    if (!second && len1 + s1 + wLen <= maxLineChars) {
-      line1.push(item);
-      len1 += s1 + wLen;
-    } else {
-      second = true;
-      if (len2 + s2 + wLen <= maxLineChars || line2.length === 0) {
-        line2.push(item);
-        len2 += s2 + wLen;
+  const rawPages = splitTextIntoPages(sourceText);
+  if (rawPages.length === 0) return [];
+
+  const sceneWords =
+    Array.isArray(scene.words) && scene.words.length > 0 ? scene.words : [];
+
+  const basePages: SubtitlePage[] = [];
+  const totalWeight =
+    rawPages.reduce((sum, pg) => sum + pg.join(" ").length, 0) || 1;
+
+  let cursor = 0;
+  rawPages.forEach((lines, idx) => {
+    const pageText = lines.join(" ");
+    const weight = Math.max(pageText.length, 1);
+    const rawSpan = Math.max(1, Math.round((weight / totalWeight) * sceneDuration));
+    const startFrame =
+      idx === 0 ? 0 : Math.min(cursor, Math.max(0, sceneDuration - 1));
+    let endFrame =
+      idx === rawPages.length - 1
+        ? sceneDuration
+        : Math.min(sceneDuration, startFrame + rawSpan);
+
+    if (endFrame - startFrame < MIN_SUBTITLE_FRAMES && idx < rawPages.length - 1) {
+      endFrame = Math.min(sceneDuration, startFrame + MIN_SUBTITLE_FRAMES);
+    }
+    if (endFrame <= startFrame) {
+      endFrame = Math.min(sceneDuration, startFrame + 1);
+    }
+
+    const pageTokens = tokenizeMeaningChunks(pageText);
+    const matchedWords: WordTiming[] = [];
+
+    if (sceneWords.length > 0) {
+      const inRange = sceneWords.filter(
+        (w) => w.endFrame > startFrame && w.startFrame < endFrame
+      );
+      if (inRange.length > 0) {
+        inRange.forEach((w, wIdx) => {
+          matchedWords.push({
+            word: pageTokens[wIdx] || cleanCueSubtitleText(w.word),
+            startFrame: Math.max(startFrame, w.startFrame),
+            endFrame: Math.min(endFrame, Math.max(w.startFrame + 1, w.endFrame)),
+          });
+        });
       }
     }
+
+    if (matchedWords.length === 0 && pageTokens.length > 0) {
+      const span = Math.max(1, endFrame - startFrame);
+      const step = span / pageTokens.length;
+      pageTokens.forEach((tok, tIdx) => {
+        const wStart = startFrame + Math.floor(tIdx * step);
+        const wEnd =
+          tIdx === pageTokens.length - 1
+            ? endFrame
+            : Math.max(wStart + 1, startFrame + Math.floor((tIdx + 1) * step));
+        matchedWords.push({
+          word: tok,
+          startFrame: wStart,
+          endFrame: Math.min(endFrame, wEnd),
+        });
+      });
+    }
+
+    basePages.push({
+      id: idx,
+      lines: lines.slice(0, MAX_LINES),
+      startFrame,
+      endFrame,
+      words: matchedWords,
+    });
+
+    cursor = endFrame;
+  });
+
+  if (basePages.length > 0) {
+    basePages[basePages.length - 1].endFrame = sceneDuration;
   }
 
-  return [line1, line2].filter((l) => l.length > 0);
+  return basePages;
 };
 
 const renderHighlightedText = (text: string) => {
@@ -383,57 +526,99 @@ const renderHighlightedText = (text: string) => {
   });
 };
 
-const renderFallbackSubtitleBlock = (raw: string) => {
-  const lines = splitToStrictLines(raw, MAX_LINE_CHARS, MAX_LINES);
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: 6,
-      }}
-    >
-      {lines.map((line, idx) => (
-        <div key={idx} style={{ whiteSpace: "nowrap" }}>
-          {renderHighlightedText(line)}
-        </div>
-      ))}
-    </div>
-  );
-};
-
-const WordHighlightSubtitle: React.FC<{
-  words: WordTiming[];
+// 단어 하이라이트가 현재 화면 자막 페이지(lines & words) 안에서만 움직이도록 렌더링
+const ActiveSubtitleView: React.FC<{
+  page: SubtitlePage;
   frame: number;
   fontSize: number;
-}> = ({ words, frame, fontSize }) => {
-  const pages = useMemo(() => buildWordPages(words), [words]);
-
-  if (pages.length === 0) return null;
-
-  let activeWordIdx = -1;
-  for (let i = 0; i < words.length; i++) {
-    if (frame >= words[i].startFrame && frame <= words[i].endFrame) {
-      activeWordIdx = i;
-      break;
-    }
-    if (frame > words[i].endFrame) {
-      activeWordIdx = i;
-    }
-  }
-
-  let activePage = pages[0];
-  if (activeWordIdx >= 0) {
-    const found = pages.find((pg) =>
-      pg.some((item) => item.index === activeWordIdx)
-    );
-    if (found) activePage = found;
-  }
-
-  const rows = groupPageIntoTwoLines(activePage);
+  enableWordHighlight: boolean;
+}> = ({ page, frame, fontSize, enableWordHighlight }) => {
   const strokeOutline =
     "-3px -3px 0 #0B0F19, 3px -3px 0 #0B0F19, -3px 3px 0 #0B0F19, 3px 3px 0 #0B0F19, 0 -3px 0 #0B0F19, 0 3px 0 #0B0F19, -3px 0 0 #0B0F19, 3px 0 0 #0B0F19, 0 8px 20px rgba(0,0,0,0.88)";
+
+  let activeLocalWordIdx = -1;
+  if (enableWordHighlight && page.words.length > 0) {
+    for (let i = 0; i < page.words.length; i++) {
+      if (frame >= page.words[i].startFrame && frame <= page.words[i].endFrame) {
+        activeLocalWordIdx = i;
+        break;
+      }
+      if (frame > page.words[i].endFrame) {
+        activeLocalWordIdx = i;
+      }
+    }
+  }
+
+  if (enableWordHighlight && page.words.length > 0) {
+    let wordCursor = 0;
+    const lineGroups = page.lines.map((lineText) => {
+      const lineTokens = tokenizeMeaningChunks(lineText);
+      const group: { word: string; idx: number }[] = [];
+      for (let t = 0; t < lineTokens.length && wordCursor < page.words.length; t++) {
+        group.push({
+          word: page.words[wordCursor].word || lineTokens[t],
+          idx: wordCursor,
+        });
+        wordCursor += 1;
+      }
+      if (group.length === 0) {
+        group.push({ word: lineText, idx: -1 });
+      }
+      return group;
+    });
+
+    return (
+      <div
+        style={{
+          fontFamily,
+          fontSize,
+          fontWeight: 900,
+          lineHeight: 1.3,
+          textAlign: "center",
+          backgroundColor: "rgba(10, 15, 28, 0.68)",
+          borderRadius: 20,
+          padding: "14px 24px",
+          boxShadow: "0 10px 28px rgba(0, 0, 0, 0.5)",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 6,
+          maxWidth: 968,
+        }}
+      >
+        {lineGroups.map((rowItems, rowIdx) => (
+          <div
+            key={rowIdx}
+            style={{
+              display: "flex",
+              flexWrap: "nowrap",
+              justifyContent: "center",
+              alignItems: "center",
+              gap: 12,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {rowItems.map((item, itemIdx) => {
+              const isSpeaking =
+                item.idx >= 0 && item.idx === activeLocalWordIdx;
+              return (
+                <span
+                  key={`${rowIdx}-${itemIdx}`}
+                  style={{
+                    color: isSpeaking ? "#F4D03F" : "#FFFFFF",
+                    display: "inline-block",
+                    textShadow: strokeOutline,
+                  }}
+                >
+                  {item.word}
+                </span>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -441,9 +626,12 @@ const WordHighlightSubtitle: React.FC<{
         fontFamily,
         fontSize,
         fontWeight: 900,
-        lineHeight: 1.28,
+        color: "#FFFFFF",
         textAlign: "center",
-        backgroundColor: "rgba(10, 15, 28, 0.72)",
+        lineHeight: 1.3,
+        maxWidth: 968,
+        wordBreak: "keep-all",
+        backgroundColor: "rgba(10, 15, 28, 0.68)",
         borderRadius: 20,
         padding: "14px 24px",
         boxShadow: "0 10px 28px rgba(0, 0, 0, 0.5)",
@@ -451,41 +639,12 @@ const WordHighlightSubtitle: React.FC<{
         flexDirection: "column",
         alignItems: "center",
         gap: 6,
+        textShadow: strokeOutline,
       }}
     >
-      {rows.map((rowWords, rowIdx) => (
-        <div
-          key={rowIdx}
-          style={{
-            display: "flex",
-            flexWrap: "nowrap",
-            justifyContent: "center",
-            alignItems: "center",
-            gap: 12,
-            whiteSpace: "nowrap",
-          }}
-        >
-          {rowWords.map((item) => {
-            const isSpeaking = item.index === activeWordIdx;
-            const isPast = activeWordIdx >= 0 && item.index < activeWordIdx;
-            return (
-              <span
-                key={item.index}
-                style={{
-                  color: isSpeaking
-                    ? "#F4D03F"
-                    : isPast
-                    ? "#FFFFFF"
-                    : "rgba(255, 255, 255, 0.84)",
-                  transform: isSpeaking ? "scale(1.06)" : "scale(1)",
-                  display: "inline-block",
-                  textShadow: strokeOutline,
-                }}
-              >
-                {item.word}
-              </span>
-            );
-          })}
+      {page.lines.map((line, idx) => (
+        <div key={idx} style={{ whiteSpace: "nowrap" }}>
+          {renderHighlightedText(line)}
         </div>
       ))}
     </div>
@@ -526,7 +685,7 @@ const TogglePill: React.FC<{
   );
 };
 
-// 기존 화면 위치(top: 235, left: 74)와 빨간 바·타이포 레이아웃 유지 + 0프레임부터 즉시 표시
+// 히어로 컷 코드 (원래 위치와 스타일 유지)
 const HeroSampleOverlay: React.FC<{
   topTitle: string;
   firstSceneText?: string;
@@ -653,6 +812,193 @@ const HeroSampleOverlay: React.FC<{
               }}
             >
               {subHook}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// H안 모서리 프레임(네 모서리 얇은 흰색 꺾쇠 3px/34px, 상단 좌/우 라벨, 27px 흰 글자, 30px 노란 숫자, 빨간 밑줄 116px×4px)
+const BodyCornerFrameHeader: React.FC<{
+  topicLabel: string;
+  stepText: string;
+  line1: string;
+  line2: string | null;
+  scale: number;
+  opacity: number;
+}> = ({ topicLabel, stepText, line1, line2, scale, opacity }) => {
+  const bracketColor = "#FFFFFF";
+  const bracketThickness = 3;
+  const bracketLength = 34;
+
+  const textShadowOutline =
+    "-2px -2px 0 #0B0F19, 2px -2px 0 #0B0F19, -2px 2px 0 #0B0F19, 2px 2px 0 #0B0F19, 0 -2px 0 #0B0F19, 0 2px 0 #0B0F19, -2px 0 0 #0B0F19, 2px 0 0 #0B0F19, 0 6px 14px rgba(0,0,0,0.85)";
+
+  const line1FontSize = line1.length > 22 ? 23 : line1.length > 17 ? 25 : 27;
+  const line2FontSize =
+    line2 && line2.length > 18 ? 25 : line2 && line2.length > 13 ? 28 : 30;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 165,
+        left: 74,
+        right: 74,
+        zIndex: 5,
+        opacity,
+        transform: `scale(${scale})`,
+        transformOrigin: "center top",
+        fontFamily,
+        pointerEvents: "none",
+      }}
+    >
+      <div
+        style={{
+          position: "relative",
+          padding: "20px 26px 24px",
+          boxSizing: "border-box",
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: bracketLength,
+            height: bracketLength,
+            borderTop: `${bracketThickness}px solid ${bracketColor}`,
+            borderLeft: `${bracketThickness}px solid ${bracketColor}`,
+            borderTopLeftRadius: 4,
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            width: bracketLength,
+            height: bracketLength,
+            borderTop: `${bracketThickness}px solid ${bracketColor}`,
+            borderRight: `${bracketThickness}px solid ${bracketColor}`,
+            borderTopRightRadius: 4,
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            bottom: 0,
+            left: 0,
+            width: bracketLength,
+            height: bracketLength,
+            borderBottom: `${bracketThickness}px solid ${bracketColor}`,
+            borderLeft: `${bracketThickness}px solid ${bracketColor}`,
+            borderBottomLeftRadius: 4,
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            bottom: 0,
+            right: 0,
+            width: bracketLength,
+            height: bracketLength,
+            borderBottom: `${bracketThickness}px solid ${bracketColor}`,
+            borderRight: `${bracketThickness}px solid ${bracketColor}`,
+            borderBottomRightRadius: 4,
+          }}
+        />
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginBottom: 10,
+            gap: 12,
+          }}
+        >
+          <span
+            style={{
+              fontSize: 18,
+              fontWeight: 800,
+              color: "#FFD400",
+              letterSpacing: "0.8px",
+              lineHeight: 1.2,
+              textShadow: textShadowOutline,
+            }}
+          >
+            {topicLabel}
+          </span>
+          <span
+            style={{
+              fontSize: 18,
+              fontWeight: 800,
+              color: "#FFFFFF",
+              letterSpacing: "0.8px",
+              lineHeight: 1.2,
+              textShadow: textShadowOutline,
+            }}
+          >
+            {stepText}
+          </span>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-start",
+            gap: 6,
+            wordBreak: "keep-all",
+          }}
+        >
+          <div
+            style={{
+              fontSize: line1FontSize,
+              fontWeight: 700,
+              color: "#FFFFFF",
+              lineHeight: 1.25,
+              letterSpacing: "-0.4px",
+              textShadow: textShadowOutline,
+            }}
+          >
+            {renderBodyFirstLine(line1)}
+          </div>
+
+          {line2 && (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "flex-start",
+                gap: 6,
+              }}
+            >
+              <div
+                style={{
+                  fontSize: line2FontSize,
+                  fontWeight: 900,
+                  color: "#FFD400",
+                  lineHeight: 1.2,
+                  letterSpacing: "-0.5px",
+                  textShadow: textShadowOutline,
+                }}
+              >
+                {line2}
+              </div>
+              <div
+                style={{
+                  width: 116,
+                  height: 4,
+                  backgroundColor: "#E11D2E",
+                  borderRadius: 999,
+                  boxShadow: "0 3px 10px rgba(225, 29, 46, 0.5)",
+                }}
+              />
             </div>
           )}
         </div>
@@ -1144,7 +1490,6 @@ const SceneView: React.FC<{
   const isFirstScene = index === 0;
   const isLastScene = index === totalScenes - 1;
 
-  // 0번 히어로 씬은 0프레임부터 opacity 1 고정
   const sceneFade = isFirstScene
     ? 1
     : index === 1
@@ -1156,63 +1501,60 @@ const SceneView: React.FC<{
         extrapolateRight: "clamp",
       });
 
-  const cues =
-    scene.cues && scene.cues.length > 0
-      ? scene.cues
-      : [{ text: scene.text, startFrame: 0, endFrame: sceneDuration }];
-
-  const activeCueIndex = cues.findIndex(
-    (c) => frame >= c.startFrame && frame <= c.endFrame
+  const subtitlePages = useMemo(
+    () => buildSubtitlePagesWithTiming(scene, sceneDuration),
+    [scene, sceneDuration]
   );
-  const resolvedCueIndex =
-    activeCueIndex >= 0 ? activeCueIndex : cues.length - 1;
-  const activeCue = cues[resolvedCueIndex];
 
-  const cueLocalFrame = Math.max(0, frame - activeCue.startFrame);
-  const cueDuration = Math.max(activeCue.endFrame - activeCue.startFrame, 1);
-  const cueProgress = Math.min(1, Math.max(0, cueLocalFrame / cueDuration));
+  const activePageIndex = subtitlePages.findIndex(
+    (pg) => frame >= pg.startFrame && frame < pg.endFrame
+  );
+  const resolvedPage =
+    subtitlePages[
+      activePageIndex >= 0 ? activePageIndex : Math.max(0, subtitlePages.length - 1)
+    ];
 
-  const motionSeed = index + resolvedCueIndex;
+  const pageLocalFrame = resolvedPage
+    ? Math.max(0, frame - resolvedPage.startFrame)
+    : frame;
+  const pageDuration = resolvedPage
+    ? Math.max(resolvedPage.endFrame - resolvedPage.startFrame, 1)
+    : sceneDuration;
+  const pageProgress = Math.min(1, Math.max(0, pageLocalFrame / pageDuration));
+
+  const motionSeed = index + (activePageIndex >= 0 ? activePageIndex : 0);
   const zoomIn = motionSeed % 2 === 0;
   const panDirection =
     motionSeed % 3 === 0 ? 1 : motionSeed % 3 === 1 ? -1 : 0.35;
 
   const mediaScale = zoomIn
-    ? interpolate(cueLocalFrame, [0, cueDuration], [1.01, 1.05], {
+    ? interpolate(pageLocalFrame, [0, pageDuration], [1.01, 1.05], {
         extrapolateRight: "clamp",
       })
-    : interpolate(cueLocalFrame, [0, cueDuration], [1.05, 1.01], {
+    : interpolate(pageLocalFrame, [0, pageDuration], [1.05, 1.01], {
         extrapolateRight: "clamp",
       });
 
   const mediaPanX = interpolate(
-    cueLocalFrame,
-    [0, cueDuration],
+    pageLocalFrame,
+    [0, pageDuration],
     [-8 * panDirection, 8 * panDirection],
     {
       extrapolateRight: "clamp",
     }
   );
 
-  const pop = spring({
-    frame: cueLocalFrame,
-    fps,
-    config: { damping: 17, stiffness: 220, mass: 0.6 },
-  });
-  const textScale = interpolate(pop, [0, 1], [0.96, 1]);
-  const textOpacity = interpolate(pop, [0, 1], [0.45, 1]);
-  const textY = interpolate(pop, [0, 1], [10, 0]);
-
+  const activePageText = resolvedPage ? resolvedPage.lines.join(" ") : scene.text;
   const { mode: uiMode, phaseFrameOffset } = resolveCueUiState(
-    activeCue.text,
+    activePageText,
     scene.text,
     index,
-    resolvedCueIndex,
-    cueProgress
+    activePageIndex >= 0 ? activePageIndex : 0,
+    pageProgress
   );
   const phaseStartFrame =
-    phaseFrameOffset === 1 ? Math.floor(cueDuration * 0.52) : 0;
-  const overlayLocalFrame = Math.max(0, cueLocalFrame - phaseStartFrame);
+    phaseFrameOffset === 1 ? Math.floor(pageDuration * 0.52) : 0;
+  const overlayLocalFrame = Math.max(0, pageLocalFrame - phaseStartFrame);
 
   // 모든 본문 씬 자막을 마지막 시나리오 자막 위치로 통일
   const subtitleBottom = SUBTITLE_BOTTOM_25_PCT + 135;
@@ -1229,22 +1571,14 @@ const SceneView: React.FC<{
     ? "🍁 프로필 링크(litt.ly/maplestory_live) 확인"
     : "✨ 프로필 링크(litt.ly/maplestory_live) 확인";
 
-  const displaySubtitleText = cleanCueSubtitleText(activeCue.text);
-  const subtitleFontSize = displaySubtitleText.length > 20 ? 44 : 50;
-
-  const hasValidWordTimings =
-    enableWordHighlight &&
-    !isFirstScene &&
-    Array.isArray(scene.words) &&
-    scene.words.length > 0 &&
-    scene.words.some((w) => cleanCueSubtitleText(w.word).length > 0);
+  const maxLineLen = resolvedPage
+    ? Math.max(...resolvedPage.lines.map((l) => l.length), 0)
+    : 0;
+  const subtitleFontSize = maxLineLen > 15 ? 40 : 46;
 
   const backgroundOverlay = isFirstScene
     ? "linear-gradient(135deg, rgba(10,14,23,0.74) 0%, rgba(10,14,23,0.42) 55%, rgba(10,14,23,0.22) 100%), linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.12) 45%, rgba(0,0,0,0.72) 100%)"
     : "linear-gradient(to bottom, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.22) 34%, rgba(0,0,0,0.34) 66%, rgba(0,0,0,0.78) 100%)";
-
-  const strokeOutline =
-    "-3px -3px 0 #0B0F19, 3px -3px 0 #0B0F19, -3px 3px 0 #0B0F19, 3px 3px 0 #0B0F19, 0 -3px 0 #0B0F19, 0 3px 0 #0B0F19, -3px 0 0 #0B0F19, 3px 0 0 #0B0F19, 0 8px 20px rgba(0,0,0,0.88)";
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
@@ -1295,7 +1629,7 @@ const SceneView: React.FC<{
         <UiActionOverlay mode={uiMode} localFrame={overlayLocalFrame} />
       )}
 
-      {!isFirstScene && (hasValidWordTimings || displaySubtitleText) && (
+      {!isFirstScene && resolvedPage && resolvedPage.lines.length > 0 && (
         <div
           style={{
             position: "absolute",
@@ -1309,35 +1643,12 @@ const SceneView: React.FC<{
             zIndex: 3,
           }}
         >
-          {hasValidWordTimings ? (
-            <WordHighlightSubtitle
-              words={scene.words!}
-              frame={frame}
-              fontSize={subtitleFontSize}
-            />
-          ) : (
-            <div
-              style={{
-                fontFamily,
-                fontSize: subtitleFontSize,
-                fontWeight: 900,
-                color: "#FFFFFF",
-                textAlign: "center",
-                lineHeight: 1.28,
-                maxWidth: 968,
-                wordBreak: "keep-all",
-                backgroundColor: "rgba(10, 15, 28, 0.72)",
-                borderRadius: 20,
-                padding: "14px 24px",
-                boxShadow: "0 10px 28px rgba(0, 0, 0, 0.5)",
-                transform: `translateY(${textY}px) scale(${textScale})`,
-                opacity: textOpacity,
-                textShadow: strokeOutline,
-              }}
-            >
-              {renderFallbackSubtitleBlock(displaySubtitleText)}
-            </div>
-          )}
+          <ActiveSubtitleView
+            page={resolvedPage}
+            frame={frame}
+            fontSize={subtitleFontSize}
+            enableWordHighlight={enableWordHighlight}
+          />
         </div>
       )}
 
@@ -1387,12 +1698,10 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
   enableWordHighlight = true,
 }) => {
   const frame = useCurrentFrame();
-  const { durationInFrames, fps } = useVideoConfig();
+  const { durationInFrames } = useVideoConfig();
   const progress = Math.min(100, Math.max(0, (frame / durationInFrames) * 100));
   const allScenesText = scenes.map((s) => s.text).join(" ");
   const topicLabel = getTopicLabel(topTitle, allScenesText);
-
-  const [headlineTop, headlineBottom] = splitHeadlineTwoLines(topTitle);
 
   let currentStep = 1;
   let currentSceneStart = 0;
@@ -1428,17 +1737,31 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
     : 0;
 
   const bodyLocalFrame = Math.max(0, frame - currentSceneStart);
-  const titlePop = spring({
-    frame: isFirstSceneActive ? 0 : bodyLocalFrame,
-    fps,
-    config: { damping: 17, stiffness: 185, mass: 0.72 },
-  });
-  const bodyCardOpacity = isFirstSceneActive
-    ? 0
-    : interpolate(bodyLocalFrame, [0, 10], [0, 1], {
+  const frameScale = isFirstSceneActive
+    ? 1
+    : interpolate(bodyLocalFrame, [0, 12], [0.975, 1], {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
       });
+  const bodyHeaderOpacity = isFirstSceneActive
+    ? 0
+    : interpolate(bodyLocalFrame, [0, 8], [0.35, 1], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
+
+  const activeBodyScene =
+    scenes[Math.min(scenes.length - 1, Math.max(0, currentStep - 1))];
+  const { line1: bodyLine1, line2: bodyLine2 } = extractBodyFrameParts(
+    topTitle,
+    activeBodyScene || {
+      text: "",
+      audioFile: "",
+      mediaType: "image",
+      mediaFile: "",
+      durationInFrames: 1,
+    }
+  );
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000", overflow: "hidden" }}>
@@ -1470,110 +1793,14 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
           exitOpacity={heroExitOpacity}
         />
       ) : (
-        <div
-          style={{
-            position: "absolute",
-            top: 150,
-            left: 0,
-            width: 1080,
-            display: "flex",
-            justifyContent: "center",
-            padding: "0 48px",
-            boxSizing: "border-box",
-            zIndex: 5,
-            transform: `translateY(${interpolate(titlePop, [0, 1], [-12, 0])}px) scale(${interpolate(
-              titlePop,
-              [0, 1],
-              [0.96, 1]
-            )})`,
-            opacity: titlePop * bodyCardOpacity,
-          }}
-        >
-          <div
-            style={{
-              width: "100%",
-              maxWidth: 960,
-              backgroundColor: "rgba(15, 23, 42, 0.88)",
-              border: "2px solid rgba(244, 208, 63, 0.65)",
-              borderTop: "6px solid #F4D03F",
-              borderRadius: 22,
-              padding: "20px 32px 24px",
-              boxSizing: "border-box",
-              boxShadow: "0 16px 36px rgba(0, 0, 0, 0.62)",
-              fontFamily,
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginBottom: 12,
-                paddingBottom: 10,
-                borderBottom: "1px solid rgba(148, 163, 184, 0.22)",
-              }}
-            >
-              <span
-                style={{
-                  fontSize: 21,
-                  fontWeight: 800,
-                  color: "#94A3B8",
-                  letterSpacing: "1.2px",
-                }}
-              >
-                {topicLabel}
-              </span>
-              <span
-                style={{
-                  backgroundColor: "rgba(244, 208, 63, 0.16)",
-                  border: "1px solid rgba(244, 208, 63, 0.55)",
-                  color: "#F4D03F",
-                  fontSize: 22,
-                  fontWeight: 900,
-                  padding: "3px 14px",
-                  borderRadius: 999,
-                  letterSpacing: "1.2px",
-                }}
-              >
-                {`${formatStep(currentBodyStep)} / ${formatStep(totalBodySteps)}`}
-              </span>
-            </div>
-
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                textAlign: "center",
-                gap: 6,
-                wordBreak: "keep-all",
-              }}
-            >
-              <div
-                style={{
-                  fontSize: headlineBottom ? 42 : 52,
-                  fontWeight: 800,
-                  color: headlineBottom ? "#F8FAFC" : "#F4D03F",
-                  lineHeight: 1.2,
-                }}
-              >
-                {headlineTop}
-              </div>
-              {headlineBottom && (
-                <div
-                  style={{
-                    fontSize: 54,
-                    fontWeight: 900,
-                    color: "#F4D03F",
-                    lineHeight: 1.18,
-                  }}
-                >
-                  {headlineBottom}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <BodyCornerFrameHeader
+          topicLabel={topicLabel}
+          stepText={`${formatStep(currentBodyStep)} / ${formatStep(totalBodySteps)}`}
+          line1={bodyLine1}
+          line2={bodyLine2}
+          scale={frameScale}
+          opacity={bodyHeaderOpacity}
+        />
       )}
 
       <div
