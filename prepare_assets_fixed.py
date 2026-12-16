@@ -40,6 +40,8 @@ PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 FREESOUND_API_KEY = os.environ.get("FREESOUND_API_KEY", "").strip()
 CF_ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
 CF_API_TOKEN = os.environ.get("CF_API_TOKEN", "").strip()
+CHARACTER_REF_URL = os.environ.get("CHARACTER_REF_URL", "").strip()
+
 CUSTOM_BGM_URLS = [
     u.strip()
     for u in os.environ.get("BGM_URLS", "").split(",")
@@ -51,6 +53,16 @@ BGM_QUERIES = [
     "soft ambient synth",
 ]
 BGM_VOLUME = 1.0
+
+# 고정 캐릭터 및 @canada_shorts_infographic 스타일 앵커
+CHARACTER_STYLE_ANCHOR = (
+    "cute chibi Korean-Canadian guide girl wearing a tan woven straw hat with a red maple leaf pin, "
+    "brown bob hair with a small wooden leaf hairclip, red knitted scarf, cream long-sleeve shirt, "
+    "red-brown pleated skirt, and woven brown backpack, animatedly explaining with expressive friendly gestures, "
+    "warm pastel and earth-tone colored-pencil and digital illustration style, bold dark brown outlines, "
+    "warm cream white (#FFFDF7), crimson red (#D92B2B), and golden yellow (#FFD400) accents, "
+    "vertical 9:16 framing, soft golden sunlit cozy background, no text, no letters, no speech bubbles, no watermarks"
+)
 
 used_urls = set()
 used_queries = set()
@@ -181,6 +193,47 @@ def is_valid_image_file(file_path: str) -> tuple[bool, str]:
     except Exception:
         pass
     return False, "jpg"
+
+
+def prepare_character_reference(payload_dict: dict) -> str | None:
+    ref_src = (
+        payload_dict.get("character_ref_url")
+        or payload_dict.get("character_ref")
+        or CHARACTER_REF_URL
+    )
+    if not ref_src or not isinstance(ref_src, str):
+        return None
+
+    tmp_path = "/tmp/character_ref_dl.bin"
+    try:
+        if os.path.exists(ref_src) and os.path.getsize(ref_src) > 5_000:
+            shutil.copyfile(ref_src, tmp_path)
+        elif ref_src.startswith(("http://", "https://")):
+            dl_url = normalize_drive_download_url(ref_src)
+            req = urllib.request.Request(dl_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp, open(tmp_path, "wb") as out:
+                out.write(resp.read())
+        else:
+            return None
+
+        ok, ext = is_valid_image_file(tmp_path)
+        if not ok:
+            print("고정 캐릭터 레퍼런스 유효성 검증 실패")
+            return None
+
+        final_name = f"character_ref.{ext}"
+        shutil.move(tmp_path, os.path.join("public", final_name))
+        print(f"고정 캐릭터 레퍼런스 준비 완료: {final_name}")
+        return final_name
+    except Exception as e:
+        print("고정 캐릭터 레퍼런스 준비 실패:", e)
+        return None
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
 
 
 def extract_nanobanana_sources(payload_dict: dict) -> dict[int, str]:
@@ -365,39 +418,27 @@ def build_pixabay_fallback_queries(query: str, narration: str, index: int) -> li
 
 
 def build_tailored_visual_prompt(query: str, narration: str, index: int) -> str:
-    if index >= 5:
-        return (
-            "city street buildings, notebook pen wooden desk, calm monochrome and neutral "
-            "editorial photography, vertical 9:16 framing, soft natural light, clean composition, "
-            "no blue glow, no bokeh, no sparkles, no text, no letters, no watermarks"
-        )
-
     scene_hints = []
     if re.search(
         r"비자|유학|쿼터|발표|연장|입학|PAL|이민|정착|서류|컬리지|대학|컷오프|영주권|PR|CRS|CEC|대기자|추첨",
         narration,
         flags=re.IGNORECASE,
     ):
-        scene_hints.append("university campus building and study desk with notebook")
+        scene_hints.append("pointing toward Canadian university campus documents and study desk")
     if re.search(r"장보기|마트|식료품|카트|장바구니|로블로", narration):
-        scene_hints.append(
-            "bright supermarket produce aisle with fresh vegetables"
-            if index % 2 == 0
-            else "grocery checkout counter and shopping basket"
-        )
-    if re.search(r"알림|세일|가격|구독|해지", narration):
-        scene_hints.append("modern smartphone screen showing price drop alert on desk")
+        scene_hints.append("holding a grocery shopping list and fresh produce basket in a bright market")
+    if re.search(r"알림|세일|가격|구독|해지|폰|요금", narration):
+        scene_hints.append("explaining a smartphone screen and Canadian mobile bill on a wooden desk")
     if re.search(r"은행|연동|차단|결제|카드|송금|계좌|한도|세금", narration):
-        scene_hints.append("minimalist fintech payment card and laptop on wooden desk")
+        scene_hints.append("pointing at a payment card, calculator, and financial notebook on a desk")
     if re.search(r"설정|옵션|보안|잠금|권한|토큰|초대코드", narration):
-        scene_hints.append("clean modern desk workspace with tablet and notebook")
+        scene_hints.append("demonstrating settings on a tablet and laptop at a cozy wooden desk")
 
-    hint_text = ", ".join(scene_hints) if scene_hints else query
-    return (
-        f"{hint_text}, {query}, clean editorial photography, vertical 9:16 framing, "
-        f"soft natural studio lighting, uncluttered background, no foreign signage, "
-        f"no text, no letters, no watermarks"
-    )
+    if index >= 5 and not scene_hints:
+        scene_hints.append("waving warmly beside a wooden desk with a maple leaf notebook and Canadian city window")
+
+    hint_text = ", ".join(scene_hints) if scene_hints else f"explaining {query}"
+    return f"{CHARACTER_STYLE_ANCHOR}, scene context: {hint_text}, {query}"
 
 
 def generate_cloudflare_flux_image(
@@ -439,7 +480,7 @@ def generate_cloudflare_flux_image(
                 with open(save_path, "wb") as f:
                     f.write(base64.b64decode(b64_img))
                 if os.path.exists(save_path) and os.path.getsize(save_path) > 5_000:
-                    print(f"Cloudflare FLUX 백업 이미지 생성 완료 ({index}): {prompt}")
+                    print(f"Cloudflare FLUX 캐릭터 일러스트 생성 완료 ({index}): {prompt}")
                     return f"media_{index}.jpg"
             print(f"Cloudflare FLUX 빈 응답 ({index}, 시도 {attempt + 1}/{retries + 1})")
         except Exception as e:
@@ -551,16 +592,8 @@ def search_pixabay_best_fallback(query: str, min_duration: float, index: int, na
 
 
 def should_prefer_generated_image(query: str, narration: str, index: int = 0) -> bool:
-    if index >= 5:
-        return True
-    combined = f"{query} {narration}".lower()
-    return any(
-        k in combined
-        for k in [
-            "grocery", "mart", "장보기", "마트", "알림", "가격", "세일",
-            "구독", "결제", "설정", "토글", "체크",
-        ]
-    )
+    # 전 컷 캐릭터·인포그래픽 일러스트 일관성을 위해 AI 일러스트 우선 사용
+    return True
 
 
 def fetch_media(query: str, index: int, min_duration: float, narration: str = "", nanobanana_src: str = ""):
@@ -865,6 +898,7 @@ async def generate_audio_and_cues(
 async def main():
     scenes = []
     script = data.get("script", data)
+    character_ref_file = prepare_character_reference(data)
     nanobanana_map = extract_nanobanana_sources(data)
     use_six_cut_mode = len(nanobanana_map) >= 6
 
@@ -938,6 +972,7 @@ async def main():
     props = {
         "topTitle": normalize_text(data.get("top_title", "오늘의 핵심 정보")),
         "heroSubHook": normalize_text(data.get("hero_sub_hook", "")),
+        "characterRefFile": character_ref_file,
         "scenes": scenes,
     }
     with open(PROPS_OUTPUT_PATH, "w", encoding="utf-8") as f:
