@@ -45,6 +45,7 @@ export type ShortsProps = {
   heroBadge?: string;
   heroSubHook?: string;
   enableWordHighlight?: boolean;
+  characterRefFile?: string;
 };
 
 type UiOverlayMode =
@@ -102,9 +103,9 @@ const UNCHECK_UI_REGEX =
 
 const MAX_LINE_CHARS = 14;
 const MAX_LINES = 2;
-const SHORT_SENTENCE_MAX_CHARS = 28; // 28자 이하면 나누지 않고 한 화면에 표시
-const MIN_SUB_CLAUSE_WORDS = 4; // 쉼표 뒤 나눈 조각 최소 단어 수
-const MIN_TAIL_WORDS = 3; // 마지막 조각 최소 단어 수 (미만 시 앞 자막과 합침)
+const SHORT_SENTENCE_MAX_CHARS = 28;
+const MIN_SUB_CLAUSE_WORDS = 4;
+const MIN_TAIL_WORDS = 3;
 const MIN_SUBTITLE_FRAMES = 24;
 const SUBTITLE_BOTTOM_25_PCT = 480;
 
@@ -179,16 +180,9 @@ const cleanCueSubtitleText = (raw: string): string => {
     .trim();
 };
 
-const sanitizeLastSceneSubtitle = (raw: string, isLastScene: boolean): string => {
-  const cleaned = cleanCueSubtitleText(raw);
-  if (!isLastScene) return cleaned;
-
-  const withoutProfileLink = cleaned
-    .replace(/[^.!?]*프로필\s*링크[^.!?]*[.!?]?/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  return withoutProfileLink || "오늘 정보도 꼭 챙겨보세요.";
+// 마지막 내레이션 자막도 누락 없이 유지
+const sanitizeLastSceneSubtitle = (raw: string, _isLastScene: boolean): string => {
+  return cleanCueSubtitleText(raw);
 };
 
 const splitHeadlineTwoLines = (title: string): [string, string | null] => {
@@ -211,7 +205,6 @@ const splitHeadlineTwoLines = (title: string): [string, string | null] => {
   return [clean, null];
 };
 
-// 2~6번 본문 제목: 첫째 줄 흰색(숫자만 노란색), 둘째 줄 노란색
 const extractBodyFrameParts = (
   topTitle: string,
   scene: SceneItem
@@ -299,7 +292,6 @@ const extractHeroParts = (
   };
 };
 
-// 숫자와 단위, 날짜, 전화번호를 한 의미 덩어리로 유지 (예: "3만 원", "12월 30일", "1532-1000", "$679")
 const tokenizeMeaningChunks = (raw: string): string[] => {
   const cleaned = cleanCueSubtitleText(raw);
   if (!cleaned) return [];
@@ -337,7 +329,6 @@ const countWords = (text: string): number => {
     .filter(Boolean).length;
 };
 
-// 의미 덩어리를 최대 2줄(한 줄 최대 MAX_LINE_CHARS)로 구성
 const formatIntoTwoLines = (text: string, allowOverMax: boolean = false): string[] => {
   const clean = cleanCueSubtitleText(text);
   if (!clean) return [];
@@ -382,7 +373,6 @@ const formatIntoTwoLines = (text: string, allowOverMax: boolean = false): string
   return [line1Parts.join(" "), line2Parts.join(" ")];
 };
 
-// 문장(., ?, !) 단위 -> 28자 이하 통째 표시 -> 긴 문장은 쉼표 뒤 우선 분할(뒤쪽 4단어 이상) -> 마지막 조각 3단어 미만 병합
 const splitTextIntoPages = (rawText: string): string[][] => {
   const cleaned = cleanCueSubtitleText(rawText);
   if (!cleaned) return [];
@@ -395,13 +385,11 @@ const splitTextIntoPages = (rawText: string): string[][] => {
   const allPages: string[][] = [];
 
   for (const sentence of sentences) {
-    // 3) 문장이 28자 이하면 나누지 않고 한 화면(최대 2줄)에 전부 표시
     if (sentence.length <= SHORT_SENTENCE_MAX_CHARS) {
       allPages.push(formatIntoTwoLines(sentence, true));
       continue;
     }
 
-    // 4) 긴 문장은 쉼표 뒤에서만 나누고, 나눈 뒤쪽도 최소 4단어 이상이어야 함
     const commaParts = sentence.split(/(?<=,)\s+/).filter(Boolean);
     const segments: string[] = [];
 
@@ -426,7 +414,6 @@ const splitTextIntoPages = (rawText: string): string[][] => {
       if (seg.length <= SHORT_SENTENCE_MAX_CHARS + 8) {
         sentencePages.push(formatIntoTwoLines(seg, true));
       } else {
-        // 쉼표가 없거나 매우 긴 세그먼트는 의미 덩어리 기준으로 2줄 블록 단위로 나눔
         const chunks = tokenizeMeaningChunks(seg);
         let buf: string[] = [];
         let bufLen = 0;
@@ -450,7 +437,6 @@ const splitTextIntoPages = (rawText: string): string[][] => {
       }
     }
 
-    // 2) 마지막 조각이 3단어 미만이면 앞 자막과 합친다
     while (sentencePages.length >= 2) {
       const lastPage = sentencePages[sentencePages.length - 1];
       const lastText = lastPage.join(" ");
@@ -506,7 +492,6 @@ const buildSubtitlePagesWithTiming = (
         ? sceneDuration
         : Math.min(sceneDuration, startFrame + rawSpan);
 
-    // 6) 한 화면 최소 표시 시간 보장
     if (endFrame - startFrame < MIN_SUBTITLE_FRAMES && idx < rawPages.length - 1) {
       endFrame = Math.min(sceneDuration, startFrame + MIN_SUBTITLE_FRAMES);
     }
@@ -532,7 +517,6 @@ const buildSubtitlePagesWithTiming = (
       }
     }
 
-    // 7) 단어 타이밍이 없을 때도 같은 자막/단어 분할 규칙으로 균등 타임스탬프 생성
     if (matchedWords.length === 0 && pageTokens.length > 0) {
       const span = Math.max(1, endFrame - startFrame);
       const step = span / pageTokens.length;
@@ -568,13 +552,14 @@ const buildSubtitlePagesWithTiming = (
   return basePages;
 };
 
+// 숫자·금액·핵심 키워드만 노란색(#FFD400) 강조
 const renderHighlightedText = (text: string) => {
   const parts = text.split(HIGHLIGHT_REGEX);
   return parts.map((part, i) => {
     if (!part) return null;
     const isHighlight = new RegExp(`^${HIGHLIGHT_REGEX.source}$`).test(part);
     return isHighlight ? (
-      <span key={i} style={{ color: "#F4D03F" }}>
+      <span key={i} style={{ color: "#FFD400" }}>
         {part}
       </span>
     ) : (
@@ -583,99 +568,13 @@ const renderHighlightedText = (text: string) => {
   });
 };
 
-// 5) 단어 하이라이트는 현재 자막 페이지 안에서만 움직인다
+// 어두운 배경 박스 없이 검은 외곽선 + 그림자만 적용
 const ActiveSubtitleView: React.FC<{
   page: SubtitlePage;
-  frame: number;
   fontSize: number;
-  enableWordHighlight: boolean;
-}> = ({ page, frame, fontSize, enableWordHighlight }) => {
+}> = ({ page, fontSize }) => {
   const strokeOutline =
-    "-3px -3px 0 #0B0F19, 3px -3px 0 #0B0F19, -3px 3px 0 #0B0F19, 3px 3px 0 #0B0F19, 0 -3px 0 #0B0F19, 0 3px 0 #0B0F19, -3px 0 0 #0B0F19, 3px 0 0 #0B0F19, 0 8px 20px rgba(0,0,0,0.88)";
-
-  let activeLocalWordIdx = -1;
-  if (enableWordHighlight && page.words.length > 0) {
-    for (let i = 0; i < page.words.length; i++) {
-      if (frame >= page.words[i].startFrame && frame <= page.words[i].endFrame) {
-        activeLocalWordIdx = i;
-        break;
-      }
-      if (frame > page.words[i].endFrame) {
-        activeLocalWordIdx = i;
-      }
-    }
-  }
-
-  if (enableWordHighlight && page.words.length > 0) {
-    let wordCursor = 0;
-    const lineGroups = page.lines.map((lineText) => {
-      const lineTokens = tokenizeMeaningChunks(lineText);
-      const group: { word: string; idx: number }[] = [];
-      for (let t = 0; t < lineTokens.length && wordCursor < page.words.length; t++) {
-        group.push({
-          word: page.words[wordCursor].word || lineTokens[t],
-          idx: wordCursor,
-        });
-        wordCursor += 1;
-      }
-      if (group.length === 0) {
-        group.push({ word: lineText, idx: -1 });
-      }
-      return group;
-    });
-
-    return (
-      <div
-        style={{
-          fontFamily,
-          fontSize,
-          fontWeight: 900,
-          lineHeight: 1.3,
-          textAlign: "center",
-          backgroundColor: "rgba(10, 15, 28, 0.68)",
-          borderRadius: 20,
-          padding: "14px 24px",
-          boxShadow: "0 10px 28px rgba(0, 0, 0, 0.5)",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 6,
-          maxWidth: 968,
-        }}
-      >
-        {lineGroups.map((rowItems, rowIdx) => (
-          <div
-            key={rowIdx}
-            style={{
-              display: "flex",
-              flexWrap: "nowrap",
-              justifyContent: "center",
-              alignItems: "center",
-              gap: 12,
-              whiteSpace: "nowrap",
-            }}
-          >
-            {rowItems.map((item, itemIdx) => {
-              const isSpeaking =
-                item.idx >= 0 && item.idx === activeLocalWordIdx;
-              return (
-                <span
-                  key={`${rowIdx}-${itemIdx}`}
-                  style={{
-                    color: isSpeaking ? "#F4D03F" : "#FFFFFF",
-                    display: "inline-block",
-                    textShadow: strokeOutline,
-                  }}
-                >
-                  {item.word}
-                </span>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-    );
-  }
+    "-4px -4px 0 #0B0F19, 4px -4px 0 #0B0F19, -4px 4px 0 #0B0F19, 4px 4px 0 #0B0F19, 0 -4px 0 #0B0F19, 0 4px 0 #0B0F19, -4px 0 0 #0B0F19, 4px 0 0 #0B0F19, 0 10px 24px rgba(0,0,0,0.9)";
 
   return (
     <div
@@ -685,13 +584,9 @@ const ActiveSubtitleView: React.FC<{
         fontWeight: 900,
         color: "#FFFFFF",
         textAlign: "center",
-        lineHeight: 1.3,
-        maxWidth: 968,
+        lineHeight: 1.28,
+        maxWidth: 980,
         wordBreak: "keep-all",
-        backgroundColor: "rgba(10, 15, 28, 0.68)",
-        borderRadius: 20,
-        padding: "14px 24px",
-        boxShadow: "0 10px 28px rgba(0, 0, 0, 0.5)",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
@@ -787,9 +682,9 @@ const HeroSampleOverlay: React.FC<{
           style={{
             width: 8,
             borderRadius: 999,
-            backgroundColor: "#E11D2E",
+            backgroundColor: "#D92B2B",
             flexShrink: 0,
-            boxShadow: "0 4px 14px rgba(225, 29, 46, 0.45)",
+            boxShadow: "0 4px 14px rgba(217, 43, 43, 0.45)",
           }}
         />
 
@@ -805,7 +700,7 @@ const HeroSampleOverlay: React.FC<{
             style={{
               fontSize: 30,
               fontWeight: 700,
-              color: "#F8FAFC",
+              color: "#FFFDF7",
               letterSpacing: "-0.3px",
               lineHeight: 1.25,
               textShadow:
@@ -826,7 +721,7 @@ const HeroSampleOverlay: React.FC<{
               <div
                 key={idx}
                 style={{
-                  fontSize: 74,
+                  fontSize: 82,
                   fontWeight: 900,
                   color: "#FFFFFF",
                   lineHeight: 1.12,
@@ -842,7 +737,7 @@ const HeroSampleOverlay: React.FC<{
           {accentStat && (
             <div
               style={{
-                fontSize: 76,
+                fontSize: 84,
                 fontWeight: 900,
                 color: "#FFD400",
                 lineHeight: 1.12,
@@ -859,7 +754,7 @@ const HeroSampleOverlay: React.FC<{
               style={{
                 fontSize: 34,
                 fontWeight: 800,
-                color: "#F8FAFC",
+                color: "#FFFDF7",
                 lineHeight: 1.32,
                 marginTop: 4,
                 maxWidth: 860,
@@ -891,9 +786,9 @@ const BodyCornerFrameHeader: React.FC<{
   const textShadowOutline =
     "-2px -2px 0 #0B0F19, 2px -2px 0 #0B0F19, -2px 2px 0 #0B0F19, 2px 2px 0 #0B0F19, 0 -2px 0 #0B0F19, 0 2px 0 #0B0F19, -2px 0 0 #0B0F19, 2px 0 0 #0B0F19, 0 6px 14px rgba(0,0,0,0.85)";
 
-  const line1FontSize = line1.length > 22 ? 23 : line1.length > 17 ? 25 : 27;
+  const line1FontSize = line1.length > 22 ? 26 : line1.length > 17 ? 28 : 30;
   const line2FontSize =
-    line2 && line2.length > 18 ? 25 : line2 && line2.length > 13 ? 28 : 30;
+    line2 && line2.length > 18 ? 28 : line2 && line2.length > 13 ? 31 : 34;
 
   return (
     <div
@@ -978,7 +873,7 @@ const BodyCornerFrameHeader: React.FC<{
         >
           <span
             style={{
-              fontSize: 18,
+              fontSize: 20,
               fontWeight: 800,
               color: "#FFD400",
               letterSpacing: "0.8px",
@@ -990,7 +885,7 @@ const BodyCornerFrameHeader: React.FC<{
           </span>
           <span
             style={{
-              fontSize: 18,
+              fontSize: 20,
               fontWeight: 800,
               color: "#FFFFFF",
               letterSpacing: "0.8px",
@@ -1049,9 +944,9 @@ const BodyCornerFrameHeader: React.FC<{
                 style={{
                   width: 116,
                   height: 4,
-                  backgroundColor: "#E11D2E",
+                  backgroundColor: "#D92B2B",
                   borderRadius: 999,
-                  boxShadow: "0 3px 10px rgba(225, 29, 46, 0.5)",
+                  boxShadow: "0 3px 10px rgba(217, 43, 43, 0.5)",
                 }}
               />
             </div>
@@ -1537,8 +1432,7 @@ const SceneView: React.FC<{
   index: number;
   totalScenes: number;
   allScenesText: string;
-  enableWordHighlight: boolean;
-}> = ({ scene, index, totalScenes, allScenesText, enableWordHighlight }) => {
+}> = ({ scene, index, totalScenes, allScenesText }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const sceneDuration = Math.max(scene.durationInFrames, 1);
@@ -1611,8 +1505,10 @@ const SceneView: React.FC<{
     phaseFrameOffset === 1 ? Math.floor(pageDuration * 0.52) : 0;
   const overlayLocalFrame = Math.max(0, pageLocalFrame - phaseStartFrame);
 
-  // 모든 본문 씬 자막을 마지막 시나리오 자막 위치로 통일
-  const subtitleBottom = SUBTITLE_BOTTOM_25_PCT + 135;
+  // 화면 아래쪽 약 25% 지점(마지막 씬은 하단 CTA와 간격 확보)
+  const subtitleBottom = isLastScene
+    ? SUBTITLE_BOTTOM_25_PCT + 48
+    : SUBTITLE_BOTTOM_25_PCT;
 
   const ctaPop = spring({
     frame: Math.max(0, frame - 8),
@@ -1629,11 +1525,11 @@ const SceneView: React.FC<{
   const maxLineLen = resolvedPage
     ? Math.max(...resolvedPage.lines.map((l) => l.length), 0)
     : 0;
-  const subtitleFontSize = maxLineLen > 12 ? 40 : 46;
+  const subtitleFontSize = maxLineLen > 12 ? 58 : 66;
 
   const backgroundOverlay = isFirstScene
-    ? "linear-gradient(135deg, rgba(10,14,23,0.74) 0%, rgba(10,14,23,0.42) 55%, rgba(10,14,23,0.22) 100%), linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.12) 45%, rgba(0,0,0,0.72) 100%)"
-    : "linear-gradient(to bottom, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.22) 34%, rgba(0,0,0,0.34) 66%, rgba(0,0,0,0.78) 100%)";
+    ? "linear-gradient(135deg, rgba(10,14,23,0.68) 0%, rgba(10,14,23,0.36) 55%, rgba(10,14,23,0.18) 100%), linear-gradient(to bottom, rgba(0,0,0,0.3) 0%, rgba(0,0,0,0.1) 45%, rgba(0,0,0,0.65) 100%)"
+    : "linear-gradient(to bottom, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.16) 35%, rgba(0,0,0,0.25) 68%, rgba(0,0,0,0.68) 100%)";
 
   return (
     <AbsoluteFill style={{ opacity: sceneFade }}>
@@ -1693,17 +1589,12 @@ const SceneView: React.FC<{
             width: "100%",
             display: "flex",
             justifyContent: "center",
-            padding: "0 56px",
+            padding: "0 48px",
             boxSizing: "border-box",
             zIndex: 3,
           }}
         >
-          <ActiveSubtitleView
-            page={resolvedPage}
-            frame={frame}
-            fontSize={subtitleFontSize}
-            enableWordHighlight={enableWordHighlight}
-          />
+          <ActiveSubtitleView page={resolvedPage} fontSize={subtitleFontSize} />
         </div>
       )}
 
@@ -1711,7 +1602,7 @@ const SceneView: React.FC<{
         <div
           style={{
             position: "absolute",
-            bottom: 110,
+            bottom: 92,
             left: 0,
             width: "100%",
             display: "flex",
@@ -1726,7 +1617,7 @@ const SceneView: React.FC<{
           <div
             style={{
               fontFamily,
-              backgroundColor: "#F4D03F",
+              backgroundColor: "#FFD400",
               color: "#111111",
               fontSize: 32,
               fontWeight: 900,
@@ -1750,7 +1641,6 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
   bgmFile,
   heroBadge = "캐나다 정착 실물정보",
   heroSubHook,
-  enableWordHighlight = true,
 }) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
@@ -1833,7 +1723,6 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
               index={index}
               totalScenes={scenes.length}
               allScenesText={allScenesText}
-              enableWordHighlight={enableWordHighlight}
             />
           </Series.Sequence>
         ))}
@@ -1873,7 +1762,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
           style={{
             width: `${progress}%`,
             height: "100%",
-            backgroundColor: "#F4D03F",
+            backgroundColor: "#FFD400",
           }}
         />
       </div>
