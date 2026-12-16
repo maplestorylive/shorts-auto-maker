@@ -71,26 +71,25 @@ const ACCENT_RED = "#C92A2A";
 const ACCENT_SHADOW_RED = "#9E2A2B";
 const ACCENT_YELLOW = "#FFD400";
 
-const HIGHLIGHT_PATTERN =
-  /(\$\d[\d,.]*|\d+(?:,\d{3})*(?:\.\d+)?(?:%|원|달러|달러씩|달|일|개월|년|번|가지|GB|MB|명|건|점)?|CRTC|CCTS|CRA|IRCC|LMIA|TFSA|FHSA|RRSP|PR|NOC|CRS|PNP|LTB|GIC|eSIM|CAD|CPP|EI|Auto-Pay|Public Mobile|chatr|Bell|Rogers|TELUS)/gi;
-
-const HIGHLIGHT_REGEX =
-  /(증발|벌금|필수|마감|절세|환급|무료|주의|한도|저장|핵심|자동화|에이전트|브라우저|클라우드|차단|해지|한\s*번만\s*허용|[A-Z]{2,}[A-Za-z0-9]*|eSIM|\$?\d[\d,.]*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|V|CAD|USD|KRW)?)/gi;
+// 1. 노란색 강조는 숫자와 금액만 적용 (통신사 이름 및 영문 단어 제외)
+const NUMBER_AMOUNT_REGEX =
+  /(\$?\d[\d,.]*(?:\s*(?:만|억))?(?:\s*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|가지|건|종|점|GB|MB|TB|V|CAD|USD|KRW))?)/g;
 
 const HERO_STAT_REGEX =
   /(최대\s*\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))?|\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|CAD|USD|KRW))|\d+(?:\.\d+)?\s*%)/i;
 
 const BODY_STAT_REGEX =
-  /((?:최대\s*)?\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|종|건|개|배|명|년|월|일|주|개월|시간|분|초|%|V|CAD|USD|KRW))?)/;
+  /((?:최대\s*)?\$?\d[\d,.]*(?:\s*(?:만|억)?\s*(?:달러|원|종|건|개|배|명|년|월|일|주|개월|시간|분|초|가지|점|GB|MB|%|V|CAD|USD|KRW))?)/;
+
+// 7. 돈/요금 주제 판별 우선순위를 높여 폰요금·통신비 등이 CANADA MONEY로 분류되도록 설정
+const MONEY_TOPIC_REGEX =
+  /(폰요금|통신비|요금제|개통비|수수료|은행|계좌|결제|구독|세금|환급|절세|물가|장보기|마트|환율|송금|카드|예산|할인|절약)/i;
 
 const ESSENTIAL_ITEM_REGEX =
-  /(보조배터리|돼지코|멀티탭|정수기|브리타|가습기|스테인리스|송금|Wise|와이즈|유심|eSIM)/i;
+  /(보조배터리|돼지코|멀티탭|정수기|브리타|가습기|스테인리스|유심|eSIM)/i;
 
 const AI_TECH_REGEX =
-  /(AI|Muse|뮤즈|무스|자동화|에이전트|브라우저|클라우드|토큰|모델|앱|설정)/i;
-
-const MONEY_TOPIC_REGEX =
-  /(은행|계좌|결제|구독|세금|환급|절세|물가|장보기|마트|환율|송금|카드|예산)/i;
+  /(AI|Muse|뮤즈|무스|자동화|에이전트|브라우저|클라우드|토큰|모델)/i;
 
 const SUBSCRIPTION_CANCEL_REGEX =
   /(안\s*쓰는\s*구독|구독\s*해지|해지해\s*줘|구독\s*취소|자동결제\s*해지|승인\s*후\s*해지|해지해\s*줍니다)/i;
@@ -110,19 +109,20 @@ const ALLOW_ONCE_TOGGLE_REGEX =
 const UNCHECK_UI_REGEX =
   /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄세요)/i;
 
-const MAX_LINE_CHARS = 14;
+// 3, 4. 한 줄 최대 12자, 최대 2줄, 하단 480px 유지
+const MAX_LINE_CHARS = 12;
 const MAX_LINES = 2;
-const SHORT_SENTENCE_MAX_CHARS = 28;
-const MIN_SUB_CLAUSE_WORDS = 4;
-const MIN_TAIL_WORDS = 3;
+const SHORT_SENTENCE_MAX_CHARS = 24;
+const MIN_SUB_CLAUSE_WORDS = 3;
+const MIN_TAIL_WORDS = 2;
 const MIN_SUBTITLE_FRAMES = 24;
 const SUBTITLE_BOTTOM_25_PCT = 480;
 
 const getTopicLabel = (title: string, allText: string): string => {
   const combined = `${title} ${allText}`;
-  if (AI_TECH_REGEX.test(combined)) return "CANADA AI · TECH";
   if (MONEY_TOPIC_REGEX.test(combined)) return "CANADA MONEY";
   if (ESSENTIAL_ITEM_REGEX.test(combined)) return "CANADA LIFE";
+  if (AI_TECH_REGEX.test(combined)) return "CANADA AI · TECH";
   return "CANADA BRIEFING";
 };
 
@@ -248,7 +248,7 @@ const renderBodyFirstLine = (text: string) => {
     if (!part) return null;
     const isStat = new RegExp(`^${BODY_STAT_REGEX.source}$`).test(part);
     return isStat ? (
-      <span key={i} style={{ color: ACCENT_YELLOW }}>
+      <span key={i} style={{ color: "#D99B00" }}>
         {part}
       </span>
     ) : (
@@ -258,17 +258,15 @@ const renderBodyFirstLine = (text: string) => {
 };
 
 const renderCardTitleText = (text: string) => {
-  const tokens = text.split(HIGHLIGHT_PATTERN);
+  const tokens = text.split(new RegExp(NUMBER_AMOUNT_REGEX.source, "g"));
   return tokens.map((part, idx) => {
     if (!part) return null;
-    HIGHLIGHT_PATTERN.lastIndex = 0;
-    const isHighlight = HIGHLIGHT_PATTERN.test(part);
-    HIGHLIGHT_PATTERN.lastIndex = 0;
+    const isNumberOrAmount = new RegExp(`^${NUMBER_AMOUNT_REGEX.source}$`).test(part);
     return (
       <span
         key={idx}
         style={{
-          color: isHighlight ? "#E6A800" : INK_DARK,
+          color: isNumberOrAmount ? "#D99B00" : INK_DARK,
           fontWeight: 900,
         }}
       >
@@ -316,6 +314,7 @@ const extractHeroParts = (
   };
 };
 
+// 5. 문장을 의미 단위로 묶고 "Bell, Rogers,"처럼 이름만 따로 떨어지지 않게 처리
 const tokenizeMeaningChunks = (raw: string): string[] => {
   const cleaned = cleanCueSubtitleText(raw);
   if (!cleaned) return [];
@@ -329,15 +328,25 @@ const tokenizeMeaningChunks = (raw: string): string[] => {
     /^(월|일|주|개월|년|원|달러|만|억|종|건|개|배|명|시간|분|초|%|V|CAD|USD|KRW|에서|부터|까지|만도|원도|달러도|은|는|이|가|을|를|의|에|로|으로|도|마다|씩|짜리)[.!?,"']?$/.test(
       s
     );
+  const isCommaListItem = (s: string) => /,$/.test(s);
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
+    const prev = merged.length > 0 ? merged[merged.length - 1] : "";
+
     if (
-      merged.length > 0 &&
-      isDateOrNumberStart(merged[merged.length - 1]) &&
+      prev &&
+      isDateOrNumberStart(prev) &&
       isUnitOrDateContinuation(tok)
     ) {
-      merged[merged.length - 1] = `${merged[merged.length - 1]} ${tok}`;
+      merged[merged.length - 1] = `${prev} ${tok}`;
+    } else if (
+      prev &&
+      isCommaListItem(prev) &&
+      `${prev} ${tok}`.length <= MAX_LINE_CHARS + 4
+    ) {
+      // "Bell, Rogers, TELUS" 같은 열거형 이름이 홀로 떨어지지 않도록 다음 어절과 결합
+      merged[merged.length - 1] = `${prev} ${tok}`;
     } else {
       merged.push(tok);
     }
@@ -353,6 +362,13 @@ const countWords = (text: string): number => {
     .filter(Boolean).length;
 };
 
+const isDanglingListOnly = (text: string): boolean => {
+  const clean = text.trim();
+  // 조사나 서술어 없이 쉼표로만 끝나는 이름 나열("Bell, Rogers," 등) 단독 페이지 방지
+  return /,$/.test(clean) && !/[가-힣]{2,}(은|는|이|가|을|를|에|에서|로|으로|입니다|됩니다|하세요|보세요)/.test(clean);
+};
+
+// 3, 5. 한 줄 최대 12자, 최대 2줄, 의미 단위 줄바꿈
 const formatIntoTwoLines = (text: string, allowOverMax: boolean = false): string[] => {
   const clean = cleanCueSubtitleText(text);
   if (!clean) return [];
@@ -382,7 +398,7 @@ const formatIntoTwoLines = (text: string, allowOverMax: boolean = false): string
       line1Len += sep1 + ch.length;
     } else {
       movedToLine2 = true;
-      if (allowOverMax || line2Len + sep2 + ch.length <= MAX_LINE_CHARS + 4) {
+      if (allowOverMax || line2Len + sep2 + ch.length <= MAX_LINE_CHARS + 3) {
         line2Parts.push(ch);
         line2Len += sep2 + ch.length;
       } else {
@@ -421,7 +437,12 @@ const splitTextIntoPages = (rawText: string): string[][] => {
       let currentSeg = commaParts[0].trim();
       for (let i = 1; i < commaParts.length; i++) {
         const nextPart = commaParts[i].trim();
-        if (countWords(nextPart) >= MIN_SUB_CLAUSE_WORDS) {
+        // 앞 조각이 이름 나열("Bell, Rogers,")뿐이라면 절대 단독 분리하지 않고 뒤 문장과 합침
+        if (
+          !isDanglingListOnly(currentSeg) &&
+          countWords(currentSeg) >= 2 &&
+          countWords(nextPart) >= MIN_SUB_CLAUSE_WORDS
+        ) {
           segments.push(currentSeg);
           currentSeg = nextPart;
         } else {
@@ -435,7 +456,7 @@ const splitTextIntoPages = (rawText: string): string[][] => {
 
     const sentencePages: string[][] = [];
     for (const seg of segments) {
-      if (seg.length <= SHORT_SENTENCE_MAX_CHARS + 8) {
+      if (seg.length <= SHORT_SENTENCE_MAX_CHARS + 4) {
         sentencePages.push(formatIntoTwoLines(seg, true));
       } else {
         const chunks = tokenizeMeaningChunks(seg);
@@ -448,11 +469,15 @@ const splitTextIntoPages = (rawText: string): string[][] => {
             buf.push(ch);
             bufLen += addLen;
           } else {
-            if (buf.length > 0) {
-              sentencePages.push(formatIntoTwoLines(buf.join(" "), true));
+            const candidate = buf.join(" ");
+            if (buf.length > 0 && !isDanglingListOnly(candidate)) {
+              sentencePages.push(formatIntoTwoLines(candidate, true));
+              buf = [ch];
+              bufLen = ch.length;
+            } else {
+              buf.push(ch);
+              bufLen += addLen;
             }
-            buf = [ch];
-            bufLen = ch.length;
           }
         }
         if (buf.length > 0) {
@@ -575,12 +600,13 @@ const buildSubtitlePagesWithTiming = (
   return basePages;
 };
 
+// 1. 노란색 강조는 숫자와 금액만 적용, 통신사·영어 단어는 흰색 유지
 const renderHighlightedText = (text: string) => {
-  const parts = text.split(new RegExp(HIGHLIGHT_REGEX.source, "gi"));
+  const parts = text.split(new RegExp(NUMBER_AMOUNT_REGEX.source, "g"));
   return parts.map((part, i) => {
     if (!part) return null;
-    const isHighlight = new RegExp(`^${HIGHLIGHT_REGEX.source}$`, "i").test(part);
-    return isHighlight ? (
+    const isNumberOrAmount = new RegExp(`^${NUMBER_AMOUNT_REGEX.source}$`).test(part);
+    return isNumberOrAmount ? (
       <span key={i} style={{ color: ACCENT_YELLOW }}>
         {part}
       </span>
@@ -590,6 +616,7 @@ const renderHighlightedText = (text: string) => {
   });
 };
 
+// 2, 3, 4. 72px 고정(길면 64px까지만 축소), 양쪽 64px 여백, 검정 외곽선 4px 유지
 const ActiveSubtitleView: React.FC<{
   page: SubtitlePage;
   fontSize: number;
@@ -605,18 +632,25 @@ const ActiveSubtitleView: React.FC<{
         fontWeight: 900,
         color: "#FFFFFF",
         textAlign: "center",
-        lineHeight: 1.28,
-        maxWidth: 980,
+        lineHeight: 1.26,
+        width: "100%",
+        maxWidth: 952, // 1080 - (64 * 2) = 952px
         wordBreak: "keep-all",
+        overflowWrap: "break-word",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        gap: 6,
+        gap: 8,
         textShadow: strokeOutline,
       }}
     >
       {page.lines.map((line, idx) => (
-        <div key={idx} style={{ whiteSpace: "nowrap" }}>
+        <div
+          key={idx}
+          style={{
+            maxWidth: "100%",
+          }}
+        >
           {renderHighlightedText(line)}
         </div>
       ))}
@@ -658,7 +692,7 @@ const TogglePill: React.FC<{
   );
 };
 
-// 311.png 스타일 상단 필 배지 + 타이틀 카드 오버레이[span_1](start_span)[span_1](end_span)
+// 8. 히어로 제목 96px 적용
 const HeroSampleOverlay: React.FC<{
   topTitle: string;
   firstSceneText?: string;
@@ -682,9 +716,9 @@ const HeroSampleOverlay: React.FC<{
     <div
       style={{
         position: "absolute",
-        top: 88,
-        left: 56,
-        right: 56,
+        top: 84,
+        left: 64,
+        right: 64,
         zIndex: 5,
         opacity: exitOpacity,
         fontFamily,
@@ -718,7 +752,7 @@ const HeroSampleOverlay: React.FC<{
           backgroundColor: CREAM_CARD,
           border: `5px solid ${INK_DARK}`,
           borderRadius: 28,
-          padding: "34px 28px 24px",
+          padding: "32px 24px 22px",
           boxShadow: `8px 10px 0 ${ACCENT_SHADOW_RED}`,
           textAlign: "center",
           wordBreak: "keep-all",
@@ -726,10 +760,10 @@ const HeroSampleOverlay: React.FC<{
       >
         <div
           style={{
-            fontSize: 60,
+            fontSize: 96,
             fontWeight: 900,
-            lineHeight: 1.15,
-            letterSpacing: "-1.2px",
+            lineHeight: 1.08,
+            letterSpacing: "-1.8px",
             color: INK_DARK,
           }}
         >
@@ -742,11 +776,11 @@ const HeroSampleOverlay: React.FC<{
           <div
             style={{
               marginTop: 6,
-              fontSize: 58,
+              fontSize: 88,
               fontWeight: 900,
-              color: "#E6A800",
-              lineHeight: 1.15,
-              letterSpacing: "-1px",
+              color: "#D99B00",
+              lineHeight: 1.08,
+              letterSpacing: "-1.2px",
             }}
           >
             {accentStat}
@@ -757,10 +791,10 @@ const HeroSampleOverlay: React.FC<{
           <div
             style={{
               marginTop: 12,
-              fontSize: 27,
+              fontSize: 28,
               fontWeight: 700,
               color: "#5C4738",
-              lineHeight: 1.3,
+              lineHeight: 1.28,
               letterSpacing: "-0.4px",
             }}
           >
@@ -772,7 +806,7 @@ const HeroSampleOverlay: React.FC<{
   );
 };
 
-// 본문 구간 상단 카드형 헤더 (311.png 인포그래픽 톤 유지)[span_2](start_span)[span_2](end_span)
+// 6. 상단 카드 오른쪽 빈 공간을 줄이고, 카드 높이를 내용에 맞게 컴팩트하게 조정, 제목은 44~52px로 확대
 const BodyCornerFrameHeader: React.FC<{
   topicLabel: string;
   stepText: string;
@@ -781,15 +815,14 @@ const BodyCornerFrameHeader: React.FC<{
   scale: number;
   opacity: number;
 }> = ({ topicLabel, stepText, line1, line2, scale, opacity }) => {
-  const line1FontSize = line1.length > 22 ? 25 : line1.length > 17 ? 27 : 29;
-  const line2FontSize =
-    line2 && line2.length > 18 ? 28 : line2 && line2.length > 13 ? 31 : 34;
+  const titleFontSize =
+    line1.length > 14 || (line2 && line2.length > 14) ? 44 : 52;
 
   return (
     <div
       style={{
         position: "absolute",
-        top: 96,
+        top: 88,
         left: 64,
         right: 64,
         zIndex: 5,
@@ -798,16 +831,20 @@ const BodyCornerFrameHeader: React.FC<{
         transformOrigin: "center top",
         fontFamily,
         pointerEvents: "none",
+        display: "flex",
+        justifyContent: "center",
       }}
     >
       <div
         style={{
+          width: "100%",
           backgroundColor: CREAM_CARD,
           border: `4px solid ${INK_DARK}`,
-          borderRadius: 24,
-          padding: "18px 24px 20px",
+          borderRadius: 22,
+          padding: "14px 22px 16px",
           boxShadow: `6px 8px 0 ${ACCENT_SHADOW_RED}`,
           wordBreak: "keep-all",
+          boxSizing: "border-box",
         }}
       >
         <div
@@ -815,28 +852,28 @@ const BodyCornerFrameHeader: React.FC<{
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            marginBottom: 8,
+            marginBottom: 6,
             gap: 12,
           }}
         >
           <span
             style={{
-              fontSize: 19,
+              fontSize: 20,
               fontWeight: 900,
               color: ACCENT_RED,
               letterSpacing: "0.6px",
-              lineHeight: 1.2,
+              lineHeight: 1.15,
             }}
           >
             {topicLabel}
           </span>
           <span
             style={{
-              fontSize: 19,
+              fontSize: 20,
               fontWeight: 800,
               color: INK_DARK,
               letterSpacing: "0.6px",
-              lineHeight: 1.2,
+              lineHeight: 1.15,
             }}
           >
             {stepText}
@@ -847,17 +884,17 @@ const BodyCornerFrameHeader: React.FC<{
           style={{
             display: "flex",
             flexDirection: "column",
-            alignItems: "flex-start",
-            gap: 6,
+            alignItems: "stretch",
+            gap: 4,
           }}
         >
           <div
             style={{
-              fontSize: line1FontSize,
-              fontWeight: 800,
+              fontSize: titleFontSize,
+              fontWeight: 900,
               color: INK_DARK,
-              lineHeight: 1.24,
-              letterSpacing: "-0.4px",
+              lineHeight: 1.16,
+              letterSpacing: "-0.8px",
             }}
           >
             {renderBodyFirstLine(line1)}
@@ -867,28 +904,29 @@ const BodyCornerFrameHeader: React.FC<{
             <div
               style={{
                 display: "flex",
-                flexDirection: "column",
-                alignItems: "flex-start",
-                gap: 6,
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
               }}
             >
               <div
                 style={{
-                  fontSize: line2FontSize,
+                  fontSize: titleFontSize,
                   fontWeight: 900,
-                  color: "#E6A800",
-                  lineHeight: 1.2,
-                  letterSpacing: "-0.5px",
+                  color: "#D99B00",
+                  lineHeight: 1.16,
+                  letterSpacing: "-0.8px",
                 }}
               >
                 {line2}
               </div>
               <div
                 style={{
-                  width: 96,
-                  height: 4,
+                  flex: 1,
+                  height: 5,
                   backgroundColor: ACCENT_RED,
                   borderRadius: 999,
+                  opacity: 0.85,
                 }}
               />
             </div>
@@ -1445,13 +1483,14 @@ const SceneView: React.FC<{
     phaseFrameOffset === 1 ? Math.floor(pageDuration * 0.52) : 0;
   const overlayLocalFrame = Math.max(0, pageLocalFrame - phaseStartFrame);
 
-  // 모든 씬(마지막 씬 포함) 동일하게 하단 약 25% 지점에 자막 배치
+  // 4. 자막 위치는 아래 480px 유지
   const subtitleBottom = SUBTITLE_BOTTOM_25_PCT;
 
+  // 2. 자막 크기는 72px 고정, 길면 64px까지만 줄임
   const maxLineLen = resolvedPage
     ? Math.max(...resolvedPage.lines.map((l) => l.length), 0)
     : 0;
-  const subtitleFontSize = maxLineLen > 12 ? 58 : 66;
+  const subtitleFontSize = maxLineLen > MAX_LINE_CHARS ? 64 : 72;
 
   const backgroundOverlay = isFirstScene
     ? "linear-gradient(to bottom, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.08) 45%, rgba(0,0,0,0.62) 100%)"
@@ -1506,6 +1545,7 @@ const SceneView: React.FC<{
         <UiActionOverlay mode={uiMode} localFrame={overlayLocalFrame} />
       )}
 
+      {/* 3. 화면 양쪽 여백 64px */}
       {!isFirstScene && resolvedPage && resolvedPage.lines.length > 0 && (
         <div
           style={{
@@ -1515,7 +1555,7 @@ const SceneView: React.FC<{
             width: "100%",
             display: "flex",
             justifyContent: "center",
-            padding: "0 48px",
+            padding: "0 64px",
             boxSizing: "border-box",
             zIndex: 3,
           }}
