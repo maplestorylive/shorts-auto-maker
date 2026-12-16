@@ -100,11 +100,13 @@ const ALLOW_ONCE_TOGGLE_REGEX =
 const UNCHECK_UI_REGEX =
   /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄세요)/i;
 
-const MAX_LINE_CHARS = 18;
+const MAX_LINE_CHARS = 14;
 const MAX_LINES = 2;
-const MAX_PAGE_CHARS = 34; // 2줄 이내로 자연스럽게 들어가면 억지로 쪼개지 않음
-const MIN_SUBTITLE_FRAMES = 24; // 최소 약 0.8초(30fps 기준) 유지
-const SUBTITLE_BOTTOM_25_PCT = 480; // 1920px * 0.25
+const SHORT_SENTENCE_MAX_CHARS = 28; // 28자 이하면 나누지 않고 한 화면에 표시
+const MIN_SUB_CLAUSE_WORDS = 4; // 쉼표 뒤 나눈 조각 최소 단어 수
+const MIN_TAIL_WORDS = 3; // 마지막 조각 최소 단어 수 (미만 시 앞 자막과 합침)
+const MIN_SUBTITLE_FRAMES = 24;
+const SUBTITLE_BOTTOM_25_PCT = 480;
 
 const getTopicLabel = (title: string, allText: string): string => {
   const combined = `${title} ${allText}`;
@@ -172,8 +174,21 @@ const cleanCueSubtitleText = (raw: string): string => {
     .replace(/\(litt\.ly\/[^)]+\)/gi, "")
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/litt\.ly\/\S+/gi, "")
+    .replace(/에이닷을은/g, "에이닷은")
     .replace(/\s+/g, " ")
     .trim();
+};
+
+const sanitizeLastSceneSubtitle = (raw: string, isLastScene: boolean): string => {
+  const cleaned = cleanCueSubtitleText(raw);
+  if (!isLastScene) return cleaned;
+
+  const withoutProfileLink = cleaned
+    .replace(/[^.!?]*프로필\s*링크[^.!?]*[.!?]?/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return withoutProfileLink || "오늘 정보도 꼭 챙겨보세요.";
 };
 
 const splitHeadlineTwoLines = (title: string): [string, string | null] => {
@@ -284,24 +299,27 @@ const extractHeroParts = (
   };
 };
 
-// 숫자와 단위가 분리되지 않도록 토큰을 묶는다 (예: "3만 원", "12월 30일", "1532-1000", "$679")
+// 숫자와 단위, 날짜, 전화번호를 한 의미 덩어리로 유지 (예: "3만 원", "12월 30일", "1532-1000", "$679")
 const tokenizeMeaningChunks = (raw: string): string[] => {
   const cleaned = cleanCueSubtitleText(raw);
   if (!cleaned) return [];
 
-  const unitFollower =
-    /^(원|달러|만|억|종|건|개|배|명|년|월|일|주|개월|시간|분|초|%|V|CAD|USD|KRW|에서|부터|까지|만도|원도|달러도|은|는|이|가|을|를|의|에|로|으로|도|만|부터|까지|마다|씩|짜리)$/;
-  const numberLike = /^(\$?\d[\d,.:-]*)$/;
-
-  const rawTokens = cleaned.split(/\s+/).filter(Boolean);
+  const tokens = cleaned.split(/\s+/).filter(Boolean);
   const merged: string[] = [];
 
-  for (let i = 0; i < rawTokens.length; i++) {
-    const tok = rawTokens[i];
+  const isDateOrNumberStart = (s: string) =>
+    /^(\$?\d[\d,.:-]*|\d{1,2}월|\d{4}년)$/.test(s);
+  const isUnitOrDateContinuation = (s: string) =>
+    /^(월|일|주|개월|년|원|달러|만|억|종|건|개|배|명|시간|분|초|%|V|CAD|USD|KRW|에서|부터|까지|만도|원도|달러도|은|는|이|가|을|를|의|에|로|으로|도|마다|씩|짜리)[.!?,"']?$/.test(
+      s
+    );
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
     if (
       merged.length > 0 &&
-      numberLike.test(merged[merged.length - 1]) &&
-      unitFollower.test(tok)
+      isDateOrNumberStart(merged[merged.length - 1]) &&
+      isUnitOrDateContinuation(tok)
     ) {
       merged[merged.length - 1] = `${merged[merged.length - 1]} ${tok}`;
     } else {
@@ -312,45 +330,59 @@ const tokenizeMeaningChunks = (raw: string): string[] => {
   return merged;
 };
 
-// 의미 덩어리 배열을 2줄(각 줄 MAX_LINE_CHARS 이내)로 균형 배치
-const layoutTokensIntoTwoLines = (tokens: string[]): string[] | null => {
-  if (tokens.length === 0) return [];
-  const full = tokens.join(" ");
-  if (full.length <= MAX_LINE_CHARS) {
-    return [full];
-  }
-  if (tokens.length === 1) {
-    return full.length <= MAX_LINE_CHARS + 4 ? [full] : null;
+const countWords = (text: string): number => {
+  return text
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+};
+
+// 의미 덩어리를 최대 2줄(한 줄 최대 MAX_LINE_CHARS)로 구성
+const formatIntoTwoLines = (text: string, allowOverMax: boolean = false): string[] => {
+  const clean = cleanCueSubtitleText(text);
+  if (!clean) return [];
+
+  if (clean.length <= MAX_LINE_CHARS) {
+    return [clean];
   }
 
-  let bestSplit = -1;
-  let bestScore = Infinity;
+  const chunks = tokenizeMeaningChunks(clean);
+  if (chunks.length <= 1) {
+    return [clean];
+  }
 
-  for (let i = 1; i < tokens.length; i++) {
-    const l1 = tokens.slice(0, i).join(" ");
-    const l2 = tokens.slice(i).join(" ");
-    if (l1.length <= MAX_LINE_CHARS && l2.length <= MAX_LINE_CHARS) {
-      // 아랫줄이 너무 짧은 꼬리(3자 이하)가 되지 않도록 가중치 부여
-      const shortTailPenalty = l2.length <= 3 ? 20 : 0;
-      const diff = Math.abs(l1.length - l2.length) + shortTailPenalty;
-      if (diff < bestScore) {
-        bestScore = diff;
-        bestSplit = i;
+  const line1Parts: string[] = [];
+  const line2Parts: string[] = [];
+  let line1Len = 0;
+  let line2Len = 0;
+  let movedToLine2 = false;
+
+  for (let i = 0; i < chunks.length; i++) {
+    const ch = chunks[i];
+    const sep1 = line1Parts.length > 0 ? 1 : 0;
+    const sep2 = line2Parts.length > 0 ? 1 : 0;
+
+    if (!movedToLine2 && line1Len + sep1 + ch.length <= MAX_LINE_CHARS) {
+      line1Parts.push(ch);
+      line1Len += sep1 + ch.length;
+    } else {
+      movedToLine2 = true;
+      if (allowOverMax || line2Len + sep2 + ch.length <= MAX_LINE_CHARS + 4) {
+        line2Parts.push(ch);
+        line2Len += sep2 + ch.length;
+      } else {
+        line2Parts.push(ch);
       }
     }
   }
 
-  if (bestSplit > 0) {
-    return [
-      tokens.slice(0, bestSplit).join(" "),
-      tokens.slice(bestSplit).join(" "),
-    ];
+  if (line2Parts.length === 0) {
+    return [line1Parts.join(" ")];
   }
-
-  return null;
+  return [line1Parts.join(" "), line2Parts.join(" ")];
 };
 
-// 1) 문장(., ?, !) 단위 분리 -> 2) 2줄 이내면 통째 표시 -> 3) 긴 문장만 쉼표·의미 덩어리로 분할
+// 문장(., ?, !) 단위 -> 28자 이하 통째 표시 -> 긴 문장은 쉼표 뒤 우선 분할(뒤쪽 4단어 이상) -> 마지막 조각 3단어 미만 병합
 const splitTextIntoPages = (rawText: string): string[][] => {
   const cleaned = cleanCueSubtitleText(rawText);
   if (!cleaned) return [];
@@ -360,75 +392,98 @@ const splitTextIntoPages = (rawText: string): string[][] => {
     .map((s) => s.trim())
     .filter(Boolean);
 
-  const pages: string[][] = [];
+  const allPages: string[][] = [];
 
   for (const sentence of sentences) {
-    const sentenceTokens = tokenizeMeaningChunks(sentence);
-    const wholeSentenceLines =
-      sentence.length <= MAX_PAGE_CHARS
-        ? layoutTokensIntoTwoLines(sentenceTokens)
-        : null;
-
-    // 한 문장이 2줄 안에 자연스럽게 들어가면 억지로 끊지 않고 한 화면에 표시
-    if (wholeSentenceLines) {
-      pages.push(wholeSentenceLines);
+    // 3) 문장이 28자 이하면 나누지 않고 한 화면(최대 2줄)에 전부 표시
+    if (sentence.length <= SHORT_SENTENCE_MAX_CHARS) {
+      allPages.push(formatIntoTwoLines(sentence, true));
       continue;
     }
 
-    // 한 화면에 다 안 들어가는 긴 문장만 쉼표(,) 및 의미 덩어리 경계에서 나눈다
-    const clauses = sentence
-      .split(/(?<=,)\s+/)
-      .map((c) => c.trim())
-      .filter(Boolean);
+    // 4) 긴 문장은 쉼표 뒤에서만 나누고, 나눈 뒤쪽도 최소 4단어 이상이어야 함
+    const commaParts = sentence.split(/(?<=,)\s+/).filter(Boolean);
+    const segments: string[] = [];
 
-    for (const clause of clauses) {
-      const clauseTokens = tokenizeMeaningChunks(clause);
-      const wholeClauseLines =
-        clause.length <= MAX_PAGE_CHARS
-          ? layoutTokensIntoTwoLines(clauseTokens)
-          : null;
-
-      if (wholeClauseLines) {
-        pages.push(wholeClauseLines);
-        continue;
-      }
-
-      // 쉼표로 나눈 절조차 2줄을 넘길 때만 의미 덩어리 단위로 2줄씩 묶는다
-      let bucket: string[] = [];
-      for (const tok of clauseTokens) {
-        const candidate = [...bucket, tok];
-        if (layoutTokensIntoTwoLines(candidate)) {
-          bucket = candidate;
+    if (commaParts.length >= 2) {
+      let currentSeg = commaParts[0].trim();
+      for (let i = 1; i < commaParts.length; i++) {
+        const nextPart = commaParts[i].trim();
+        if (countWords(nextPart) >= MIN_SUB_CLAUSE_WORDS) {
+          segments.push(currentSeg);
+          currentSeg = nextPart;
         } else {
-          const flushed = layoutTokensIntoTwoLines(bucket);
-          if (flushed) pages.push(flushed);
-          bucket = [tok];
+          currentSeg = `${currentSeg} ${nextPart}`.trim();
         }
       }
-      if (bucket.length > 0) {
-        const lastFlushed = layoutTokensIntoTwoLines(bucket);
-        if (lastFlushed) {
-          pages.push(lastFlushed);
-        } else {
-          pages.push([bucket.join(" ")]);
+      if (currentSeg) segments.push(currentSeg);
+    } else {
+      segments.push(sentence);
+    }
+
+    const sentencePages: string[][] = [];
+    for (const seg of segments) {
+      if (seg.length <= SHORT_SENTENCE_MAX_CHARS + 8) {
+        sentencePages.push(formatIntoTwoLines(seg, true));
+      } else {
+        // 쉼표가 없거나 매우 긴 세그먼트는 의미 덩어리 기준으로 2줄 블록 단위로 나눔
+        const chunks = tokenizeMeaningChunks(seg);
+        let buf: string[] = [];
+        let bufLen = 0;
+
+        for (const ch of chunks) {
+          const addLen = (buf.length > 0 ? 1 : 0) + ch.length;
+          if (bufLen + addLen <= SHORT_SENTENCE_MAX_CHARS) {
+            buf.push(ch);
+            bufLen += addLen;
+          } else {
+            if (buf.length > 0) {
+              sentencePages.push(formatIntoTwoLines(buf.join(" "), true));
+            }
+            buf = [ch];
+            bufLen = ch.length;
+          }
+        }
+        if (buf.length > 0) {
+          sentencePages.push(formatIntoTwoLines(buf.join(" "), true));
         }
       }
     }
+
+    // 2) 마지막 조각이 3단어 미만이면 앞 자막과 합친다
+    while (sentencePages.length >= 2) {
+      const lastPage = sentencePages[sentencePages.length - 1];
+      const lastText = lastPage.join(" ");
+      if (countWords(lastText) < MIN_TAIL_WORDS) {
+        const prevPage = sentencePages[sentencePages.length - 2];
+        const mergedText = `${prevPage.join(" ")} ${lastText}`.trim();
+        sentencePages.splice(
+          sentencePages.length - 2,
+          2,
+          formatIntoTwoLines(mergedText, true)
+        );
+      } else {
+        break;
+      }
+    }
+
+    allPages.push(...sentencePages);
   }
 
-  return pages;
+  return allPages;
 };
 
-// 현재 화면 자막 페이지에 해당하는 단어 타이밍만 추출해 현재 페이지 내에서만 하이라이트가 움직이도록 구성
 const buildSubtitlePagesWithTiming = (
   scene: SceneItem,
-  sceneDuration: number
+  sceneDuration: number,
+  isLastScene: boolean
 ): SubtitlePage[] => {
-  const sourceText =
+  const rawSource =
     scene.cues && scene.cues.length > 0
       ? scene.cues.map((c) => c.text).join(" ")
       : scene.text;
 
+  const sourceText = sanitizeLastSceneSubtitle(rawSource, isLastScene);
   const rawPages = splitTextIntoPages(sourceText);
   if (rawPages.length === 0) return [];
 
@@ -451,6 +506,7 @@ const buildSubtitlePagesWithTiming = (
         ? sceneDuration
         : Math.min(sceneDuration, startFrame + rawSpan);
 
+    // 6) 한 화면 최소 표시 시간 보장
     if (endFrame - startFrame < MIN_SUBTITLE_FRAMES && idx < rawPages.length - 1) {
       endFrame = Math.min(sceneDuration, startFrame + MIN_SUBTITLE_FRAMES);
     }
@@ -476,6 +532,7 @@ const buildSubtitlePagesWithTiming = (
       }
     }
 
+    // 7) 단어 타이밍이 없을 때도 같은 자막/단어 분할 규칙으로 균등 타임스탬프 생성
     if (matchedWords.length === 0 && pageTokens.length > 0) {
       const span = Math.max(1, endFrame - startFrame);
       const step = span / pageTokens.length;
@@ -526,7 +583,7 @@ const renderHighlightedText = (text: string) => {
   });
 };
 
-// 단어 하이라이트가 현재 화면 자막 페이지(lines & words) 안에서만 움직이도록 렌더링
+// 5) 단어 하이라이트는 현재 자막 페이지 안에서만 움직인다
 const ActiveSubtitleView: React.FC<{
   page: SubtitlePage;
   frame: number;
@@ -685,7 +742,6 @@ const TogglePill: React.FC<{
   );
 };
 
-// 히어로 컷 코드 (원래 위치와 스타일 유지)
 const HeroSampleOverlay: React.FC<{
   topTitle: string;
   firstSceneText?: string;
@@ -820,7 +876,6 @@ const HeroSampleOverlay: React.FC<{
   );
 };
 
-// H안 모서리 프레임(네 모서리 얇은 흰색 꺾쇠 3px/34px, 상단 좌/우 라벨, 27px 흰 글자, 30px 노란 숫자, 빨간 밑줄 116px×4px)
 const BodyCornerFrameHeader: React.FC<{
   topicLabel: string;
   stepText: string;
@@ -1502,8 +1557,8 @@ const SceneView: React.FC<{
       });
 
   const subtitlePages = useMemo(
-    () => buildSubtitlePagesWithTiming(scene, sceneDuration),
-    [scene, sceneDuration]
+    () => buildSubtitlePagesWithTiming(scene, sceneDuration, isLastScene),
+    [scene, sceneDuration, isLastScene]
   );
 
   const activePageIndex = subtitlePages.findIndex(
@@ -1574,7 +1629,7 @@ const SceneView: React.FC<{
   const maxLineLen = resolvedPage
     ? Math.max(...resolvedPage.lines.map((l) => l.length), 0)
     : 0;
-  const subtitleFontSize = maxLineLen > 15 ? 40 : 46;
+  const subtitleFontSize = maxLineLen > 12 ? 40 : 46;
 
   const backgroundOverlay = isFirstScene
     ? "linear-gradient(135deg, rgba(10,14,23,0.74) 0%, rgba(10,14,23,0.42) 55%, rgba(10,14,23,0.22) 100%), linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.12) 45%, rgba(0,0,0,0.72) 100%)"
