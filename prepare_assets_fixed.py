@@ -34,9 +34,9 @@ else:
         "prompt5": "notebook pen wooden desk",
     }
 
-VOICE = "ko-KR-JiMinNeural"
-PITCH = "+10%"
-RATE = "+12%"
+VOICE = "ko-KR-YuJinNeural"
+PITCH = "+5%"
+RATE = "+8%"
 FPS = 30
 HERO_INTRO_SEC = 2.0
 AZURE_SPEECH_KEY = os.environ.get("AZURE_SPEECH_KEY", "").strip()
