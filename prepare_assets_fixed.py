@@ -35,8 +35,8 @@ else:
     }
 
 VOICE = "ko-KR-JiMinNeural"
-PITCH = "+5%"
-RATE = "+5%"
+PITCH = "+10%"
+RATE = "+12%"
 FPS = 30
 HERO_INTRO_SEC = 2.0
 AZURE_SPEECH_KEY = os.environ.get("AZURE_SPEECH_KEY", "").strip()
@@ -854,28 +854,66 @@ def build_cues_from_original_text(
     if not refined_chunks:
         return build_fallback_cues(original_text, duration_frames)
 
-    total_weight = sum(max(len(re.sub(r"\s+", "", c)), 1) for c in refined_chunks) or 1
+    def _norm_token(s: str) -> str:
+        return re.sub(r"[^\w가-힣]+", "", s).lower()
+
+    norm_words = []
+    for wb in word_boundaries:
+        tok = _norm_token(str(wb.get("text", "")))
+        if tok:
+            start_sec = float(wb.get("start", 0.0))
+            end_sec = float(wb.get("end", start_sec))
+            start_f = max(0, min(duration_frames - 1, int(round(start_sec * FPS))))
+            end_f = max(start_f + 1, min(duration_frames, int(round(end_sec * FPS))))
+            norm_words.append({
+                "tok": tok,
+                "start_f": start_f,
+                "end_f": end_f,
+            })
+
+    if not norm_words:
+        return build_fallback_cues(original_text, duration_frames)
+
     cues = []
-    acc_frame = 0
+    search_idx = 0
+    prev_end = 0
 
     for idx, chunk_text in enumerate(refined_chunks):
-        weight = max(len(re.sub(r"\s+", "", chunk_text)), 1)
-        if idx == len(refined_chunks) - 1:
-            end_frame = duration_frames
-        else:
-            span = max(1, int(round((weight / total_weight) * duration_frames)))
-            end_frame = min(duration_frames, acc_frame + span)
+        chunk_tokens = [t for t in (_norm_token(tok) for tok in chunk_text.split()) if t]
 
-        start_f = min(acc_frame, max(duration_frames - 1, 0))
-        end_f = max(start_f + 1, min(duration_frames, end_frame))
+        matched = []
+        scan = search_idx
+        for ct in chunk_tokens:
+            found_at = None
+            for k in range(scan, min(len(norm_words), scan + 8)):
+                w_tok = norm_words[k]["tok"]
+                if w_tok == ct or ct in w_tok or w_tok in ct:
+                    found_at = k
+                    break
+            if found_at is not None:
+                matched.append(norm_words[found_at])
+                scan = found_at + 1
+
+        if matched:
+            start_f = max(prev_end, min(duration_frames - 1, matched[0]["start_f"]))
+            end_f = max(start_f + 1, min(duration_frames, matched[-1]["end_f"]))
+            search_idx = scan
+        else:
+            start_f = max(prev_end, min(duration_frames - 1, prev_end))
+            rem_chunks = max(1, len(refined_chunks) - idx)
+            rem_frames = max(1, duration_frames - start_f)
+            end_f = max(start_f + 1, min(duration_frames, start_f + max(1, rem_frames // rem_chunks)))
+
+        if idx == len(refined_chunks) - 1:
+            end_f = duration_frames
+
         cues.append({
             "text": chunk_text,
             "startFrame": start_f,
             "endFrame": end_f,
         })
-        acc_frame = end_f
+        prev_end = end_f
 
-    cues[-1]["endFrame"] = duration_frames
     return cues
 
 
