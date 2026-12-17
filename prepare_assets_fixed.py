@@ -9,7 +9,8 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
-import edge_tts
+import xml.sax.saxutils as saxutils
+import azure.cognitiveservices.speech as speechsdk
 
 from word_timings_helper import PROPS_OUTPUT_PATH, build_scene_words
 
@@ -33,11 +34,13 @@ else:
         "prompt5": "notebook pen wooden desk",
     }
 
-VOICE = "ko-KR-SunHiNeural"
-PITCH = "+12Hz"
-RATE = "+12%"
+VOICE = "ko-KR-JiMinNeural"
+PITCH = "+5%"
+RATE = "+5%"
 FPS = 30
 HERO_INTRO_SEC = 2.0
+AZURE_SPEECH_KEY = os.environ.get("AZURE_SPEECH_KEY", "").strip()
+AZURE_SPEECH_REGION = os.environ.get("AZURE_SPEECH_REGION", "").strip()
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 FREESOUND_API_KEY = os.environ.get("FREESOUND_API_KEY", "").strip()
 CF_ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
@@ -882,21 +885,55 @@ async def generate_audio_and_cues(
     audio_path: str,
     tail_padding_sec: float = 0.15,
 ):
-    communicate = edge_tts.Communicate(spoken_text, VOICE, rate=RATE, pitch=PITCH)
+    if not AZURE_SPEECH_KEY or not AZURE_SPEECH_REGION:
+        raise RuntimeError(
+            "AZURE_SPEECH_KEY 또는 AZURE_SPEECH_REGION 환경 변수가 설정되지 않았습니다."
+        )
+
+    speech_config = speechsdk.SpeechConfig(
+        subscription=AZURE_SPEECH_KEY,
+        region=AZURE_SPEECH_REGION,
+    )
+    speech_config.speech_synthesis_voice_name = VOICE
+    speech_config.set_speech_synthesis_output_format(
+        speechsdk.SpeechSynthesisOutputFormat.Audio24Khz96KBitRateMonoMp3
+    )
+
+    audio_config = speechsdk.audio.AudioOutputConfig(filename=audio_path)
+    synthesizer = speechsdk.SpeechSynthesizer(
+        speech_config=speech_config,
+        audio_config=audio_config,
+    )
+
     words = []
 
-    with open(audio_path, "wb") as f:
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                f.write(chunk["data"])
-            elif chunk["type"] == "WordBoundary":
-                start_sec = chunk["offset"] / 10_000_000
-                dur_sec = chunk["duration"] / 10_000_000
-                words.append({
-                    "text": chunk["text"],
-                    "start": start_sec,
-                    "end": start_sec + dur_sec,
-                })
+    def on_word_boundary(evt: speechsdk.SpeechSynthesisWordBoundaryEventArgs):
+        start_sec = evt.audio_offset / 10_000_000
+        dur_sec = evt.duration.total_seconds()
+        words.append({
+            "text": evt.text,
+            "start": start_sec,
+            "end": start_sec + dur_sec,
+        })
+
+    synthesizer.synthesis_word_boundary.connect(on_word_boundary)
+
+    escaped_text = saxutils.escape(spoken_text)
+    ssml = (
+        f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="ko-KR">'
+        f'  <voice name="{VOICE}">'
+        f'    <prosody pitch="{PITCH}" rate="{RATE}">{escaped_text}</prosody>'
+        f'  </voice>'
+        f'</speak>'
+    )
+
+    result = synthesizer.speak_ssml_async(ssml).get()
+    if result.reason != speechsdk.ResultReason.SynthesizingAudioCompleted:
+        details = ""
+        if result.reason == speechsdk.ResultReason.Canceled:
+            cancellation = result.cancellation_details
+            details = f"reason={cancellation.reason}, error={cancellation.error_details}"
+        raise RuntimeError(f"Azure Speech TTS 합성 실패: {result.reason} {details}")
 
     duration_sec = get_duration(audio_path) + tail_padding_sec
     duration_frames = max(int(round(duration_sec * FPS)), 1)
