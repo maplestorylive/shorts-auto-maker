@@ -28,8 +28,8 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
-      - name: Install edge-tts
-        run: pip install edge-tts
+      - name: Install Azure Speech SDK
+        run: pip install azure-cognitiveservices-speech
 
       - name: Install Node dependencies
         run: npm install
@@ -43,6 +43,8 @@ jobs:
           BGM_URLS: ${{ secrets.BGM_URLS }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+          AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
         run: python prepare_assets_fixed.py
 
       - name: Render Video with Remotion
