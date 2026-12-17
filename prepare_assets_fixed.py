@@ -36,7 +36,7 @@ else:
 
 VOICE = "ko-KR-YuJinNeural"
 PITCH = "+5%"
-RATE = "+8%"
+RATE = "12%"
 FPS = 30
 HERO_INTRO_SEC = 2.0
 AZURE_SPEECH_KEY = os.environ.get("AZURE_SPEECH_KEY", "").strip()
