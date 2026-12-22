@@ -818,6 +818,70 @@ def build_fallback_cues(text: str, duration_frames: int):
     return cues
 
 
+def _split_semantic_cue_lines(sentence: str) -> list[str]:
+    s = re.sub(r"\s+", " ", sentence).strip()
+    if not s:
+        return []
+    if len(s) <= 16:
+        return [s]
+
+    if "," in s:
+        idx = s.find(",")
+        left = s[: idx + 1].strip()
+        right = s[idx + 1 :].strip()
+        if len(left.split()) >= 2 and len(left) >= 5 and len(right.split()) >= 2:
+            return [left, right]
+
+    words = s.split()
+    if len(words) <= 1:
+        return [s]
+
+    best_idx = 1
+    best_score = float("inf")
+    for idx in range(1, len(words)):
+        left = " ".join(words[:idx])
+        right = " ".join(words[idx:])
+        penalty = 0
+        if idx == 1 and len(left) <= 4:
+            penalty += 30
+        if idx == len(words) - 1 and len(right) <= 4:
+            penalty += 30
+        if left.endswith(","):
+            penalty -= 12
+        score = abs(len(left) - len(right)) + penalty
+        if score < best_score:
+            best_score = score
+            best_idx = idx
+
+    return [" ".join(words[:best_idx]), " ".join(words[best_idx:])]
+
+
+def _merge_short_cues_preserve_timing(cues: list[dict]) -> list[dict]:
+    if len(cues) <= 1:
+        return cues
+
+    merged: list[dict] = []
+    for cue in cues:
+        txt = cue["text"].strip()
+        is_short = len(txt.replace("\n", " ").split()) <= 1 or len(txt.replace("\n", " ")) <= 4
+        if merged and is_short:
+            prev = merged[-1]
+            prev["text"] = f"{prev['text']} {txt}".strip()
+            prev["endFrame"] = max(prev["endFrame"], cue["endFrame"])
+        else:
+            merged.append(dict(cue))
+
+    if len(merged) >= 2:
+        first_txt = merged[0]["text"].replace("\n", " ").strip()
+        if len(first_txt.split()) <= 1 or len(first_txt) <= 4:
+            second = merged[1]
+            second["text"] = f"{first_txt} {second['text']}".strip()
+            second["startFrame"] = min(merged[0]["startFrame"], second["startFrame"])
+            merged = merged[1:]
+
+    return merged
+
+
 def build_cues_from_original_text(
     original_text: str,
     word_boundaries: list[dict],
@@ -835,24 +899,8 @@ def build_cues_from_original_text(
 
     refined_chunks: list[str] = []
     for chunk in chunks:
-        words = chunk.split()
-        if len(chunk) <= 18 and len(words) <= 4:
-            refined_chunks.append(chunk)
-            continue
-
-        buf: list[str] = []
-        for w in words:
-            candidate = " ".join(buf + [w])
-            if buf and (len(candidate) > 18 or len(buf) >= 4):
-                refined_chunks.append(" ".join(buf))
-                buf = [w]
-            else:
-                buf.append(w)
-        if buf:
-            refined_chunks.append(" ".join(buf))
-
-    if not refined_chunks:
-        return build_fallback_cues(original_text, duration_frames)
+        lines = _split_semantic_cue_lines(chunk)
+        refined_chunks.append("\n".join(lines))
 
     def _norm_token(s: str) -> str:
         return re.sub(r"[^\w가-힣]+", "", s).lower()
@@ -865,11 +913,7 @@ def build_cues_from_original_text(
             end_sec = float(wb.get("end", start_sec))
             start_f = max(0, min(duration_frames - 1, int(round(start_sec * FPS))))
             end_f = max(start_f + 1, min(duration_frames, int(round(end_sec * FPS))))
-            norm_words.append({
-                "tok": tok,
-                "start_f": start_f,
-                "end_f": end_f,
-            })
+            norm_words.append({"tok": tok, "start_f": start_f, "end_f": end_f})
 
     if not norm_words:
         return build_fallback_cues(original_text, duration_frames)
@@ -879,8 +923,7 @@ def build_cues_from_original_text(
     prev_end = 0
 
     for idx, chunk_text in enumerate(refined_chunks):
-        chunk_tokens = [t for t in (_norm_token(tok) for tok in chunk_text.split()) if t]
-
+        chunk_tokens = [t for t in (_norm_token(tok) for tok in chunk_text.replace("\n", " ").split()) if t]
         matched = []
         scan = search_idx
         for ct in chunk_tokens:
@@ -907,14 +950,10 @@ def build_cues_from_original_text(
         if idx == len(refined_chunks) - 1:
             end_f = duration_frames
 
-        cues.append({
-            "text": chunk_text,
-            "startFrame": start_f,
-            "endFrame": end_f,
-        })
+        cues.append({"text": chunk_text, "startFrame": start_f, "endFrame": end_f})
         prev_end = end_f
 
-    return cues
+    return _merge_short_cues_preserve_timing(cues)
 
 
 async def generate_audio_and_cues(
