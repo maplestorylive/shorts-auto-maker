@@ -71,7 +71,6 @@ const ACCENT_RED = "#C92A2A";
 const ACCENT_SHADOW_RED = "#9E2A2B";
 const ACCENT_YELLOW = "#FFD400";
 
-// 노란색 강조는 숫자와 금액만 적용 (통신사 이름 및 영문 약어 제외)
 const NUMBER_AMOUNT_REGEX =
   /(\$?\d[\d,.]*(?:\s*(?:만|억))?(?:\s*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|가지|건|종|점|GB|MB|TB|V|CAD|USD|KRW))?)/g;
 
@@ -108,7 +107,6 @@ const ALLOW_ONCE_TOGGLE_REGEX =
 const UNCHECK_UI_REGEX =
   /(학습\s*옵션|데이터\s*학습|개인정보\s*학습|체크박스|옵션\s*끄|설정에서\s*끄|끄세요)/i;
 
-// 952px 박스(1080 - 128)에서 72px→64px 하한을 지키며 2줄로 수용하는 기준선
 const MAX_LINE_CHARS = 16;
 const MAX_SINGLE_LINE_64PX = 15;
 const MAX_LINES = 2;
@@ -362,7 +360,6 @@ const isDanglingListOnly = (text: string): boolean => {
   );
 };
 
-// 쉼표(,) 뒤 우선 분할 + 2줄 균형 + 명사/조사 단독 분리 방지
 const formatIntoTwoLines = (text: string): string[] => {
   const cleaned = cleanCueSubtitleText(text);
   if (!cleaned) return [];
@@ -380,7 +377,6 @@ const formatIntoTwoLines = (text: string): string[] => {
     return [single];
   }
 
-  // 1순위: 쉼표(,) 뒤 의미 단위 분할 (첫 줄에 명사 1단어만 남지 않게)
   const commaIdx = single.indexOf(",");
   if (commaIdx > 0 && commaIdx < single.length - 2) {
     const left = single.slice(0, commaIdx + 1).trim();
@@ -395,7 +391,6 @@ const formatIntoTwoLines = (text: string): string[] => {
     }
   }
 
-  // 2순위: 어절 균형 분할 (조사/어미 직후 끊김 페널티 반영)
   const words = single.split(/\s+/);
   if (words.length <= 1) return [single];
 
@@ -423,7 +418,6 @@ const formatIntoTwoLines = (text: string): string[] => {
   ];
 };
 
-// 2단계: 64px 하한·952px 폭 기준 3줄로 넘어갈 긴 큐를 의미 단위 서브 큐 2개로 분할
 const splitOverflowCueToSubCues = (text: string): string[] => {
   const clean = cleanCueSubtitleText(text).replace(/\n+/g, " ");
   if (!clean) return [];
@@ -558,7 +552,6 @@ const splitTextIntoPages = (rawText: string): string[][] => {
   return allPages;
 };
 
-// 1단계(정렬·중복 제거·겹침 보정) + 2단계(64px 기준 3줄 방지 큐 분할)
 const buildSubtitlePagesWithTiming = (
   scene: SceneItem,
   sceneDuration: number
@@ -728,7 +721,6 @@ const renderHighlightedText = (text: string) => {
   });
 };
 
-// 72px 시작 → 64px 하한 유지, 양쪽 64px 여백(952px), 검정 외곽선 4px 유지
 const ActiveSubtitleView: React.FC<{
   page: SubtitlePage;
   fontSize: number;
@@ -1591,7 +1583,6 @@ const SceneView: React.FC<{
 
   const subtitleBottom = SUBTITLE_BOTTOM_25_PCT;
 
-  // 72px에서 시작해 64px 하한까지만 축소
   const maxLineLen = resolvedPage
     ? Math.max(...resolvedPage.lines.map((l) => l.trim().length), 0)
     : 0;
@@ -1683,6 +1674,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
   const progress = Math.min(1, Math.max(0, frame / Math.max(1, durationInFrames)));
   const allScenesText = scenes.map((s) => s.text).join(" ");
   const topicLabel = getTopicLabel(topTitle, allScenesText);
+  const resolvedBgmFile = (bgmFile && bgmFile.trim()) || "bgm.mp3";
 
   let currentStep = 1;
   let currentSceneStart = 0;
@@ -1746,7 +1738,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000", overflow: "hidden" }}>
-      {bgmFile && <Audio src={staticFile(bgmFile)} volume={0.22} loop />}
+      <Audio src={staticFile(resolvedBgmFile)} volume={0.22} loop />
 
       <Series>
         {scenes.map((scene, index) => (
