@@ -69,6 +69,20 @@ jobs:
           fi
           mv out/video_with_audio.mp4 out/video.mp4
 
+      - name: Normalize Output Audio to ~-1dB Peak
+        run: |
+          HAS_AUDIO=0
+          if ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 out/video.mp4 | grep -q .; then
+            HAS_AUDIO=1
+          fi
+
+          if [ "$HAS_AUDIO" -eq 1 ]; then
+            ffmpeg -y -i out/video.mp4 \
+              -af "loudnorm=I=-14:TP=-1.0:LRA=11" \
+              -c:v copy -c:a aac -b:a 192k out/video_norm.mp4
+            mv out/video_norm.mp4 out/video.mp4
+          fi
+
       - name: Publish Release & Notify Make.com
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
