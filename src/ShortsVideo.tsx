@@ -110,6 +110,7 @@ const UNCHECK_UI_REGEX =
 
 // 952px 박스(1080 - 128)에서 72px→64px 하한을 지키며 2줄로 수용하는 기준선
 const MAX_LINE_CHARS = 16;
+const MAX_SINGLE_LINE_64PX = 15;
 const MAX_LINES = 2;
 const SHORT_SENTENCE_MAX_CHARS = 28;
 const MIN_SUB_CLAUSE_WORDS = 2;
@@ -420,6 +421,49 @@ const formatIntoTwoLines = (text: string): string[] => {
   ];
 };
 
+// 2단계: 64px 하한·952px 폭 기준 3줄로 넘어갈 긴 큐를 의미 단위 서브 큐 2개로 분할
+const splitOverflowCueToSubCues = (text: string): string[] => {
+  const clean = cleanCueSubtitleText(text).replace(/\n+/g, " ");
+  if (!clean) return [];
+
+  const lines = formatIntoTwoLines(clean);
+  const needsSplit = lines.some((l) => l.trim().length > MAX_SINGLE_LINE_64PX);
+  if (!needsSplit) return [clean];
+
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length < 4) return [clean];
+
+  // 1순위: 쉼표 뒤에서 의미 단위 2분할
+  const commaIdx = clean.indexOf(",");
+  if (commaIdx > 0 && commaIdx < clean.length - 2) {
+    const left = clean.slice(0, commaIdx + 1).trim();
+    const right = clean.slice(commaIdx + 1).trim();
+    if (
+      countWords(left) >= 2 &&
+      countWords(right) >= 2 &&
+      !isDanglingListOnly(left)
+    ) {
+      return [left, right];
+    }
+  }
+
+  // 2순위: 어절 균형 2분할
+  let bestIdx = Math.floor(words.length / 2);
+  let bestScore = Infinity;
+  for (let i = 2; i <= words.length - 2; i++) {
+    const left = words.slice(0, i).join(" ");
+    const right = words.slice(i).join(" ");
+    const score = Math.abs(left.length - right.length);
+    if (score < bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+  const left = words.slice(0, bestIdx).join(" ");
+  const right = words.slice(bestIdx).join(" ");
+  return left && right ? [left, right] : [clean];
+};
+
 const splitTextIntoPages = (rawText: string): string[][] => {
   const cleaned = cleanCueSubtitleText(rawText);
   if (!cleaned) return [];
@@ -514,7 +558,7 @@ const splitTextIntoPages = (rawText: string): string[][] => {
   return allPages;
 };
 
-// 1단계: scene.cues 정렬, 연속 중복 제거, 구간 역전/겹침 보정 후 페이지 구성
+// 1단계(정렬·중복 제거·겹침 보정) + 2단계(64px 기준 3줄 방지 큐 분할)
 const buildSubtitlePagesWithTiming = (
   scene: SceneItem,
   sceneDuration: number
@@ -582,44 +626,43 @@ const buildSubtitlePagesWithTiming = (
       normalizedCues.push({ text: cue.text, startFrame, endFrame });
     }
 
+    // 3) 64px 하한·952px 폭에서 3줄이 될 큐를 의미 단위 서브 큐로 분할
     const pages: SubtitlePage[] = [];
     let pageId = 0;
 
     for (const cue of normalizedCues) {
-      const lines = formatIntoTwoLines(cue.text);
-      const maxLine = Math.max(...lines.map((l) => l.length), 0);
+      const subTexts = splitOverflowCueToSubCues(cue.text);
+      const totalLen =
+        subTexts.reduce((acc, t) => acc + Math.max(1, t.length), 0) || 1;
+      let cursor = cue.startFrame;
 
-      if (maxLine > 24 && lines.length === 2) {
-        const halfFrame = Math.max(
-          cue.startFrame + 1,
-          Math.floor((cue.startFrame + cue.endFrame) / 2)
-        );
-        const p1Lines = formatIntoTwoLines(lines[0]);
-        const p2Lines = formatIntoTwoLines(lines[1]);
-
+      subTexts.forEach((subText, idx) => {
+        const sFrame = idx === 0 ? cue.startFrame : cursor;
+        const eFrame =
+          idx === subTexts.length - 1
+            ? cue.endFrame
+            : Math.min(
+                cue.endFrame - 1,
+                Math.max(
+                  sFrame + 1,
+                  sFrame +
+                    Math.round(
+                      ((cue.endFrame - cue.startFrame) * subText.length) /
+                        totalLen
+                    )
+                )
+              );
+        const safeEnd = Math.max(sFrame + 1, eFrame);
+        const lines = formatIntoTwoLines(subText).slice(0, MAX_LINES);
         pages.push({
           id: pageId++,
-          lines: p1Lines.slice(0, MAX_LINES),
-          startFrame: cue.startFrame,
-          endFrame: halfFrame,
-          words: attachWords(p1Lines.join(" "), cue.startFrame, halfFrame),
+          lines,
+          startFrame: sFrame,
+          endFrame: safeEnd,
+          words: attachWords(subText, sFrame, safeEnd),
         });
-        pages.push({
-          id: pageId++,
-          lines: p2Lines.slice(0, MAX_LINES),
-          startFrame: halfFrame,
-          endFrame: cue.endFrame,
-          words: attachWords(p2Lines.join(" "), halfFrame, cue.endFrame),
-        });
-      } else {
-        pages.push({
-          id: pageId++,
-          lines: lines.slice(0, MAX_LINES),
-          startFrame: cue.startFrame,
-          endFrame: cue.endFrame,
-          words: attachWords(lines.join(" "), cue.startFrame, cue.endFrame),
-        });
-      }
+        cursor = safeEnd;
+      });
     }
 
     if (pages.length > 0) {
