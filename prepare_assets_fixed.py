@@ -35,8 +35,8 @@ else:
     }
 
 VOICE = "ko-KR-YuJinNeural"
-PITCH = "+5%"
-RATE = "+12%"
+PITCH = "+3%"
+RATE = "+10%"
 FPS = 30
 HERO_INTRO_SEC = 2.0
 AZURE_SPEECH_KEY = os.environ.get("AZURE_SPEECH_KEY", "").strip()
@@ -55,9 +55,28 @@ CUSTOM_BGM_URLS = [
 BGM_QUERIES = [
     "lofi chill beat",
     "calm acoustic background",
-    "soft ambient synth",
+    "soft piano instrumental",
 ]
-BGM_VOLUME = 1.0
+BGM_VOLUME = 0.25
+
+BLOCKED_BGM_TERMS = [
+    "ocean",
+    "wave",
+    "waves",
+    "sea",
+    "beach",
+    "surf",
+    "rain",
+    "thunder",
+    "wind",
+    "noise",
+    "white noise",
+    "ambience",
+    "ambient",
+    "field recording",
+    "foley",
+    "sfx",
+]
 
 # 고정 캐릭터 및 @canada_shorts_infographic 스타일 앵커
 CHARACTER_STYLE_ANCHOR = (
@@ -656,6 +675,11 @@ def fetch_media(query: str, index: int, min_duration: float, narration: str = ""
     return "image", f"media_{index}.jpg"
 
 
+def is_noisy_bgm_track(name: str, tags: str) -> bool:
+    combined = f"{name} {tags}".lower()
+    return any(term in combined for term in BLOCKED_BGM_TERMS)
+
+
 def fetch_freesound_bgm(save_path: str) -> bool:
     if not FREESOUND_API_KEY:
         return False
@@ -664,7 +688,7 @@ def fetch_freesound_bgm(save_path: str) -> bool:
     api_url = (
         f"https://freesound.org/apiv2/search/"
         f"?query={encoded}&filter=duration:[20%20TO%20300]"
-        f"&fields=id,name,duration,previews,license&page_size=15&token={FREESOUND_API_KEY}"
+        f"&fields=id,name,tags,duration,previews,license&page_size=15&token={FREESOUND_API_KEY}"
     )
     try:
         req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
@@ -675,12 +699,16 @@ def fetch_freesound_bgm(save_path: str) -> bool:
         for item in results:
             if float(item.get("duration", 0)) < 20:
                 continue
+            name = str(item.get("name", ""))
+            tags = " ".join(item.get("tags", [])) if isinstance(item.get("tags"), list) else str(item.get("tags", ""))
+            if is_noisy_bgm_track(name, tags):
+                continue
             previews = item.get("previews", {})
             mp3_url = previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3")
             if mp3_url and download_file(mp3_url, save_path) and os.path.getsize(save_path) > 10_000:
                 print(
                     f"Freesound BGM 다운로드 완료 ({query}): "
-                    f"{item.get('name')} [{item.get('license', 'unknown')}]"
+                    f"{name} [{item.get('license', 'unknown')}]"
                 )
                 return True
     except Exception as e:
@@ -719,7 +747,7 @@ def prepare_auto_bgm(total_duration_sec: float, output_path: str = "public/bgm.m
         "-t",
         f"{total_duration_sec:.2f}",
         "-af",
-        f"volume={volume},afade=t=in:st=0:d=0.5,afade=t=out:st={fade_out_start:.2f}:d=1.0",
+        f"loudnorm=I=-24:TP=-3:LRA=7,volume={volume},afade=t=in:st=0:d=0.5,afade=t=out:st={fade_out_start:.2f}:d=1.0",
         "-ar",
         "44100",
         "-ac",
@@ -857,7 +885,6 @@ def _split_cue_for_two_line_64px(text: str) -> list[str]:
     if len(s) <= 28:
         return [s]
 
-    # 1순위: 쉼표 뒤 분할
     m = re.search(r"^(.{8,26}?,)\s+(.+)$", s)
     if m and len(m.group(1).split()) >= 2 and len(m.group(2).split()) >= 2:
         return [m.group(1).strip(), m.group(2).strip()]
