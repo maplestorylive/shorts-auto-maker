@@ -88,6 +88,9 @@ jobs:
           raw = os.environ.get("PAYLOAD_JSON", "").strip()
           p = json.loads(raw) if raw and raw not in ("null", "{}") else {}
 
+          AI_NOTICE_SHORT = "※ 본 영상은 AI 생성 이미지·음성이 일부 활용되었습니다."
+          AI_NOTICE_FULL = "※ 본 콘텐츠는 AI 생성 이미지 및 음성 합성(TTS)이 일부 활용되었습니다. (Altered or synthetic content)"
+
           def fix_newlines(val):
               if not isinstance(val, str):
                   return ""
@@ -100,11 +103,18 @@ jobs:
                   s = re.sub(r"\s+(?=#)", "\n\n", s)
               return re.sub(r"\n{3,}", "\n\n", s).strip()
 
+          def append_ai_notice(text, notice):
+              t = fix_newlines(text)
+              if "AI 생성" in t or "synthetic content" in t.lower():
+                  return t
+              return f"{t}\n\n{notice}".strip() if t else notice
+
           body = {
               "video_url": os.environ.get("VIDEO_URL", ""),
               "top_title": p.get("top_title") or "캐나다 정착 필수 팁",
-              "caption": fix_newlines(p.get("caption", "")),
-              "yt_description": fix_newlines(p.get("yt_description", "")),
+              "ai_generated": True,
+              "caption": append_ai_notice(p.get("caption", ""), AI_NOTICE_SHORT),
+              "yt_description": append_ai_notice(p.get("yt_description", ""), AI_NOTICE_FULL),
               "threads_post": fix_newlines(p.get("threads_post", "")),
               "threads_reply": fix_newlines(p.get("threads_reply", "")),
           }
