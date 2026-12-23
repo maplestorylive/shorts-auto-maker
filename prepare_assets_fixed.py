@@ -818,6 +818,39 @@ def build_fallback_cues(text: str, duration_frames: int):
     return cues
 
 
+def _normalize_cue_timeline(cues: list[dict], duration_frames: int) -> list[dict]:
+    """startFrame 기준 정렬, 연속 중복 제거, 구간 역전/겹침을 보정한다."""
+    cleaned: list[dict] = []
+    for c in cues:
+        txt = re.sub(r"[ \t]+", " ", str(c.get("text", ""))).strip()
+        if not txt:
+            continue
+        start_f = max(0, min(duration_frames - 1, int(c.get("startFrame", 0))))
+        end_f = max(start_f + 1, min(duration_frames, int(c.get("endFrame", start_f + 1))))
+        cleaned.append({"text": txt, "startFrame": start_f, "endFrame": end_f})
+
+    cleaned.sort(key=lambda x: (x["startFrame"], x["endFrame"]))
+
+    deduped: list[dict] = []
+    for item in cleaned:
+        item_cmp = re.sub(r"\s+", " ", item["text"].replace("\n", " ")).strip()
+        if deduped:
+            prev_cmp = re.sub(r"\s+", " ", deduped[-1]["text"].replace("\n", " ")).strip()
+            if item_cmp == prev_cmp and item["startFrame"] <= deduped[-1]["endFrame"] + 2:
+                deduped[-1]["endFrame"] = max(deduped[-1]["endFrame"], item["endFrame"])
+                continue
+            if item["startFrame"] < deduped[-1]["endFrame"]:
+                item["startFrame"] = deduped[-1]["endFrame"]
+                if item["endFrame"] <= item["startFrame"]:
+                    continue
+        deduped.append(item)
+
+    if deduped:
+        deduped[0]["startFrame"] = 0
+        deduped[-1]["endFrame"] = max(deduped[-1]["startFrame"] + 1, duration_frames)
+    return deduped
+
+
 def _split_semantic_cue_lines(sentence: str) -> list[str]:
     s = re.sub(r"\s+", " ", sentence).strip()
     if not s:
@@ -891,7 +924,7 @@ def build_cues_from_original_text(
         return [{"text": "", "startFrame": 0, "endFrame": max(duration_frames, 1)}]
 
     if not word_boundaries:
-        return build_fallback_cues(original_text, duration_frames)
+        return _normalize_cue_timeline(build_fallback_cues(original_text, duration_frames), duration_frames)
 
     chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", original_text.strip()) if c.strip()]
     if not chunks:
@@ -916,7 +949,7 @@ def build_cues_from_original_text(
             norm_words.append({"tok": tok, "start_f": start_f, "end_f": end_f})
 
     if not norm_words:
-        return build_fallback_cues(original_text, duration_frames)
+        return _normalize_cue_timeline(build_fallback_cues(original_text, duration_frames), duration_frames)
 
     cues = []
     search_idx = 0
@@ -928,9 +961,9 @@ def build_cues_from_original_text(
         scan = search_idx
         for ct in chunk_tokens:
             found_at = None
-            for k in range(scan, min(len(norm_words), scan + 8)):
+            for k in range(scan, min(len(norm_words), scan + 6)):
                 w_tok = norm_words[k]["tok"]
-                if w_tok == ct or ct in w_tok or w_tok in ct:
+                if w_tok == ct or (len(ct) >= 3 and (ct in w_tok or w_tok in ct)):
                     found_at = k
                     break
             if found_at is not None:
@@ -940,7 +973,7 @@ def build_cues_from_original_text(
         if matched:
             start_f = max(prev_end, min(duration_frames - 1, matched[0]["start_f"]))
             end_f = max(start_f + 1, min(duration_frames, matched[-1]["end_f"]))
-            search_idx = scan
+            search_idx = max(search_idx, scan)
         else:
             start_f = max(prev_end, min(duration_frames - 1, prev_end))
             rem_chunks = max(1, len(refined_chunks) - idx)
@@ -953,7 +986,8 @@ def build_cues_from_original_text(
         cues.append({"text": chunk_text, "startFrame": start_f, "endFrame": end_f})
         prev_end = end_f
 
-    return _merge_short_cues_preserve_timing(cues)
+    merged_cues = _merge_short_cues_preserve_timing(cues)
+    return _normalize_cue_timeline(merged_cues, duration_frames)
 
 
 async def generate_audio_and_cues(
