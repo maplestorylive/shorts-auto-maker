@@ -9,6 +9,7 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
+import wave
 import xml.sax.saxutils as saxutils
 import azure.cognitiveservices.speech as speechsdk
 
@@ -39,6 +40,9 @@ PITCH = "+3%"
 RATE = "+10%"
 FPS = 30
 HERO_INTRO_SEC = 1.0
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+GEMINI_TTS_VOICE = "Aoede"
 AZURE_SPEECH_KEY = os.environ.get("AZURE_SPEECH_KEY", "").strip()
 AZURE_SPEECH_REGION = os.environ.get("AZURE_SPEECH_REGION", "").strip()
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
@@ -1013,12 +1017,88 @@ def build_cues_from_original_text(
     return _normalize_cue_timeline(merged_cues, duration_frames)
 
 
-async def generate_audio_and_cues(
-    display_text: str,
+def generate_gemini_tts_mp3(
     spoken_text: str,
     audio_path: str,
-    tail_padding_sec: float = 0.15,
-):
+    voice: str = GEMINI_TTS_VOICE,
+    retries: int = 1,
+) -> None:
+    if not GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY 환경 변수가 설정되지 않았습니다.")
+
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{GEMINI_TTS_MODEL}:generateContent?key={GEMINI_API_KEY}"
+    )
+    prompt_text = (
+        "자연스럽고 밝은 한국어 여성 쇼츠 내레이션 톤으로 또박또박하지만 딱딱하지 않게 읽어줘.\n\n"
+        f"{spoken_text}"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt_text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice}
+                }
+            },
+        },
+    }
+
+    last_err = None
+    tmp_wav = f"/tmp/gemini_tts_{os.getpid()}_{int(time.time() * 1000)}.wav"
+    try:
+        for attempt in range(retries + 1):
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    res_data = json.loads(resp.read().decode("utf-8"))
+
+                part = res_data["candidates"][0]["content"]["parts"][0]["inlineData"]
+                pcm = base64.b64decode(part["data"])
+                with wave.open(tmp_wav, "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(24000)
+                    wf.writeframes(pcm)
+
+                cmd = [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    tmp_wav,
+                    "-ar",
+                    "24000",
+                    "-ac",
+                    "1",
+                    "-b:a",
+                    "96k",
+                    audio_path,
+                ]
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+                if os.path.exists(audio_path) and os.path.getsize(audio_path) > 1_000:
+                    return
+                raise RuntimeError("변환된 MP3 파일이 비어 있습니다.")
+            except Exception as e:
+                last_err = e
+                if attempt < retries:
+                    time.sleep(1.5 * (attempt + 1))
+        raise RuntimeError(f"Gemini TTS 합성 실패: {last_err}")
+    finally:
+        if os.path.exists(tmp_wav):
+            try:
+                os.remove(tmp_wav)
+            except Exception:
+                pass
+
+
+def generate_azure_tts_mp3(spoken_text: str, audio_path: str) -> list[dict]:
     if not AZURE_SPEECH_KEY or not AZURE_SPEECH_REGION:
         raise RuntimeError(
             "AZURE_SPEECH_KEY 또는 AZURE_SPEECH_REGION 환경 변수가 설정되지 않았습니다."
@@ -1068,6 +1148,31 @@ async def generate_audio_and_cues(
             cancellation = result.cancellation_details
             details = f"reason={cancellation.reason}, error={cancellation.error_details}"
         raise RuntimeError(f"Azure Speech TTS 합성 실패: {result.reason} {details}")
+
+    return words
+
+
+async def generate_audio_and_cues(
+    display_text: str,
+    spoken_text: str,
+    audio_path: str,
+    tail_padding_sec: float = 0.15,
+):
+    words: list[dict] = []
+    used_engine = "gemini"
+
+    try:
+        generate_gemini_tts_mp3(
+            spoken_text=spoken_text,
+            audio_path=audio_path,
+            voice=GEMINI_TTS_VOICE,
+        )
+        print(f"[TTS] Gemini ({GEMINI_TTS_VOICE}) 생성 완료 -> {audio_path}")
+    except Exception as e:
+        print(f"[TTS] Gemini 실패({e}) -> Azure 폴백 시도")
+        used_engine = "azure"
+        words = generate_azure_tts_mp3(spoken_text=spoken_text, audio_path=audio_path)
+        print(f"[TTS] Azure ({VOICE}) 폴백 완료 -> {audio_path}")
 
     duration_sec = get_duration(audio_path) + tail_padding_sec
     duration_frames = max(int(round(duration_sec * FPS)), 1)
