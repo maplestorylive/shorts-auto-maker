@@ -514,8 +514,7 @@ const splitTextIntoPages = (rawText: string): string[][] => {
   return allPages;
 };
 
-// scene.cues가 있으면 원래 startFrame/endFrame 타이밍을 보존하고,
-// 2줄을 넘는 긴 cue만 의미 단위로 둘로 쪼개서 타이밍을 분배한다.
+// 1단계: scene.cues 정렬, 연속 중복 제거, 구간 역전/겹침 보정 후 페이지 구성
 const buildSubtitlePagesWithTiming = (
   scene: SceneItem,
   sceneDuration: number
@@ -555,51 +554,78 @@ const buildSubtitlePagesWithTiming = (
   };
 
   if (scene.cues && scene.cues.length > 0) {
+    // 1) startFrame 기준 정렬 + 범위 클램프
+    const sortedCues = [...scene.cues]
+      .map((c) => {
+        const cStart = Math.max(0, Math.min(sceneDuration - 1, c.startFrame));
+        const cEnd = Math.max(cStart + 1, Math.min(sceneDuration, c.endFrame));
+        return {
+          text: cleanCueSubtitleText(c.text || ""),
+          startFrame: cStart,
+          endFrame: cEnd,
+        };
+      })
+      .filter((c) => c.text.length > 0)
+      .sort((a, b) => a.startFrame - b.startFrame || a.endFrame - b.endFrame);
+
+    // 2) 연속 중복 제거 + 구간 역전/겹침 보정
+    const normalizedCues: SubtitleCue[] = [];
+    for (const cue of sortedCues) {
+      const prev = normalizedCues[normalizedCues.length - 1];
+      if (prev && prev.text === cue.text && cue.startFrame <= prev.endFrame + 2) {
+        prev.endFrame = Math.max(prev.endFrame, cue.endFrame);
+        continue;
+      }
+      const startFrame = prev ? Math.max(cue.startFrame, prev.endFrame) : cue.startFrame;
+      const endFrame = Math.max(startFrame + 1, Math.min(sceneDuration, cue.endFrame));
+      if (startFrame >= sceneDuration) continue;
+      normalizedCues.push({ text: cue.text, startFrame, endFrame });
+    }
+
     const pages: SubtitlePage[] = [];
     let pageId = 0;
 
-    for (const cue of scene.cues) {
-      const cleanedCue = cleanCueSubtitleText(cue.text || "");
-      if (!cleanedCue) continue;
-
-      const cStart = Math.max(0, Math.min(sceneDuration - 1, cue.startFrame));
-      const cEnd = Math.max(cStart + 1, Math.min(sceneDuration, cue.endFrame));
-
-      const lines = formatIntoTwoLines(cleanedCue);
+    for (const cue of normalizedCues) {
+      const lines = formatIntoTwoLines(cue.text);
       const maxLine = Math.max(...lines.map((l) => l.length), 0);
 
-      // 64px 하한 기준 2줄에 안 들어갈 만큼 긴 cue만 의미 단위로 둘로 분할
       if (maxLine > 24 && lines.length === 2) {
-        const halfFrame = Math.max(cStart + 1, Math.floor((cStart + cEnd) / 2));
+        const halfFrame = Math.max(
+          cue.startFrame + 1,
+          Math.floor((cue.startFrame + cue.endFrame) / 2)
+        );
         const p1Lines = formatIntoTwoLines(lines[0]);
         const p2Lines = formatIntoTwoLines(lines[1]);
 
         pages.push({
           id: pageId++,
           lines: p1Lines.slice(0, MAX_LINES),
-          startFrame: cStart,
+          startFrame: cue.startFrame,
           endFrame: halfFrame,
-          words: attachWords(p1Lines.join(" "), cStart, halfFrame),
+          words: attachWords(p1Lines.join(" "), cue.startFrame, halfFrame),
         });
         pages.push({
           id: pageId++,
           lines: p2Lines.slice(0, MAX_LINES),
           startFrame: halfFrame,
-          endFrame: cEnd,
-          words: attachWords(p2Lines.join(" "), halfFrame, cEnd),
+          endFrame: cue.endFrame,
+          words: attachWords(p2Lines.join(" "), halfFrame, cue.endFrame),
         });
       } else {
         pages.push({
           id: pageId++,
           lines: lines.slice(0, MAX_LINES),
-          startFrame: cStart,
-          endFrame: cEnd,
-          words: attachWords(lines.join(" "), cStart, cEnd),
+          startFrame: cue.startFrame,
+          endFrame: cue.endFrame,
+          words: attachWords(lines.join(" "), cue.startFrame, cue.endFrame),
         });
       }
     }
 
-    if (pages.length > 0) return pages;
+    if (pages.length > 0) {
+      pages[pages.length - 1].endFrame = sceneDuration;
+      return pages;
+    }
   }
 
   const sourceText = cleanCueSubtitleText(scene.text);
