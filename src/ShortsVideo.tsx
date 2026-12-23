@@ -362,7 +362,7 @@ const isDanglingListOnly = (text: string): boolean => {
   );
 };
 
-// 쉼표(,) 뒤 우선 분할 + 2줄 균형 + 명사 단독 분리 방지
+// 쉼표(,) 뒤 우선 분할 + 2줄 균형 + 명사/조사 단독 분리 방지
 const formatIntoTwoLines = (text: string): string[] => {
   const cleaned = cleanCueSubtitleText(text);
   if (!cleaned) return [];
@@ -395,10 +395,11 @@ const formatIntoTwoLines = (text: string): string[] => {
     }
   }
 
-  // 2순위: 어절 균형 분할
+  // 2순위: 어절 균형 분할 (조사/어미 직후 끊김 페널티 반영)
   const words = single.split(/\s+/);
   if (words.length <= 1) return [single];
 
+  const tailParticleRe = /(은|는|이|가|을|를|에|에서|로|으로|도|만|의|과|와)$/;
   let bestIdx = 1;
   let bestScore = Infinity;
   for (let i = 1; i < words.length; i++) {
@@ -408,6 +409,7 @@ const formatIntoTwoLines = (text: string): string[] => {
     if (i === 1 && left.length <= 4) penalty += 30;
     if (i === words.length - 1 && right.length <= 4) penalty += 30;
     if (left.endsWith(",")) penalty -= 12;
+    if (tailParticleRe.test(words[i - 1]) && countWords(left) <= 2) penalty += 14;
     const score = Math.abs(left.length - right.length) + penalty;
     if (score < bestScore) {
       bestScore = score;
@@ -433,7 +435,6 @@ const splitOverflowCueToSubCues = (text: string): string[] => {
   const words = clean.split(/\s+/).filter(Boolean);
   if (words.length < 4) return [clean];
 
-  // 1순위: 쉼표 뒤에서 의미 단위 2분할
   const commaIdx = clean.indexOf(",");
   if (commaIdx > 0 && commaIdx < clean.length - 2) {
     const left = clean.slice(0, commaIdx + 1).trim();
@@ -447,7 +448,6 @@ const splitOverflowCueToSubCues = (text: string): string[] => {
     }
   }
 
-  // 2순위: 어절 균형 2분할
   let bestIdx = Math.floor(words.length / 2);
   let bestScore = Infinity;
   for (let i = 2; i <= words.length - 2; i++) {
@@ -598,7 +598,6 @@ const buildSubtitlePagesWithTiming = (
   };
 
   if (scene.cues && scene.cues.length > 0) {
-    // 1) startFrame 기준 정렬 + 범위 클램프
     const sortedCues = [...scene.cues]
       .map((c) => {
         const cStart = Math.max(0, Math.min(sceneDuration - 1, c.startFrame));
@@ -612,7 +611,6 @@ const buildSubtitlePagesWithTiming = (
       .filter((c) => c.text.length > 0)
       .sort((a, b) => a.startFrame - b.startFrame || a.endFrame - b.endFrame);
 
-    // 2) 연속 중복 제거 + 구간 역전/겹침 보정
     const normalizedCues: SubtitleCue[] = [];
     for (const cue of sortedCues) {
       const prev = normalizedCues[normalizedCues.length - 1];
@@ -626,7 +624,6 @@ const buildSubtitlePagesWithTiming = (
       normalizedCues.push({ text: cue.text, startFrame, endFrame });
     }
 
-    // 3) 64px 하한·952px 폭에서 3줄이 될 큐를 의미 단위 서브 큐로 분할
     const pages: SubtitlePage[] = [];
     let pageId = 0;
 
@@ -749,7 +746,7 @@ const ActiveSubtitleView: React.FC<{
         textAlign: "center",
         lineHeight: 1.24,
         width: "100%",
-        maxWidth: 952, // 1080 - (64 * 2) = 952px
+        maxWidth: 952,
         whiteSpace: "pre-line",
         wordBreak: "keep-all",
         overflowWrap: "break-word",
@@ -1683,7 +1680,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
 }) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
-  const progress = Math.min(100, Math.max(0, (frame / durationInFrames) * 100));
+  const progress = Math.min(1, Math.max(0, frame / Math.max(1, durationInFrames)));
   const allScenesText = scenes.map((s) => s.text).join(" ");
   const topicLabel = getTopicLabel(topTitle, allScenesText);
 
@@ -1794,13 +1791,17 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
           height: 10,
           backgroundColor: "rgba(255,255,255,0.18)",
           zIndex: 6,
+          overflow: "hidden",
         }}
       >
         <div
           style={{
-            width: `${progress}%`,
+            width: "100%",
             height: "100%",
             backgroundColor: ACCENT_YELLOW,
+            transform: `scaleX(${progress})`,
+            transformOrigin: "left center",
+            visibility: progress > 0 ? "visible" : "hidden",
           }}
         />
       </div>
