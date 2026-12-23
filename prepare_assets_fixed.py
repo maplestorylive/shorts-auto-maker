@@ -1259,12 +1259,14 @@ async def main():
     total_frames = sum(s["durationInFrames"] for s in scenes)
     total_duration_sec = max(total_frames / FPS, 1.0)
     prepare_auto_bgm(total_duration_sec, output_path="public/bgm.mp3", volume=BGM_VOLUME)
+    bgm_file = "bgm.mp3" if os.path.exists("public/bgm.mp3") and os.path.getsize("public/bgm.mp3") > 10_000 else None
     mix_scene_transition_sfx(scenes, output_sfx_track="public/sfx_track.mp3")
 
     props = {
         "topTitle": normalize_text(data.get("top_title", "오늘의 핵심 정보")),
         "heroSubHook": normalize_text(data.get("hero_sub_hook", "")),
         "characterRefFile": character_ref_file,
+        "bgmFile": bgm_file,
         "scenes": scenes,
     }
     with open(PROPS_OUTPUT_PATH, "w", encoding="utf-8") as f:
