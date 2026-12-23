@@ -50,60 +50,37 @@ jobs:
       - name: Render Video with Remotion
         run: npx remotion render src/index.ts ShortsVideo out/video.mp4 --props=./public/props.json --crf 28
 
-      - name: Mix BGM & SFX with ffmpeg
-        if: hashFiles('public/bgm.mp3') != '' || hashFiles('public/sfx_track.mp3') != ''
+      - name: Mix SFX with ffmpeg (BGM is handled inside Remotion)
+        if: hashFiles('public/sfx_track.mp3') != ''
         run: |
           HAS_VIDEO_AUDIO=0
           if ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 out/video.mp4 | grep -q .; then
             HAS_VIDEO_AUDIO=1
           fi
 
-          if [ -f public/bgm.mp3 ] && [ -f public/sfx_track.mp3 ]; then
-            if [ "$HAS_VIDEO_AUDIO" -eq 1 ]; then
-              ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 -i public/sfx_track.mp3 \
-                -filter_complex "[1:a]volume=0.18[bgm];[2:a]volume=1.0[sfx];[0:a][bgm][sfx]amix=inputs=3:duration=first:dropout_transition=2[aout]" \
-                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_audio.mp4
-            else
-              ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 -i public/sfx_track.mp3 \
-                -filter_complex "[1:a]volume=0.18[bgm];[2:a]volume=1.0[sfx];[bgm][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
-                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_audio.mp4
-            fi
-            mv out/video_with_audio.mp4 out/video.mp4
-          elif [ -f public/bgm.mp3 ]; then
-            if [ "$HAS_VIDEO_AUDIO" -eq 1 ]; then
-              ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
-                -filter_complex "[1:a]volume=0.18[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
-                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_audio.mp4
-            else
-              ffmpeg -y -i out/video.mp4 -stream_loop -1 -i public/bgm.mp3 \
-                -filter_complex "[1:a]volume=0.18[aout]" \
-                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_audio.mp4
-            fi
-            mv out/video_with_audio.mp4 out/video.mp4
-          elif [ -f public/sfx_track.mp3 ]; then
-            if [ "$HAS_VIDEO_AUDIO" -eq 1 ]; then
-              ffmpeg -y -i out/video.mp4 -i public/sfx_track.mp3 \
-                -filter_complex "[1:a]volume=1.0[sfx];[0:a][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
-                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_audio.mp4
-            else
-              ffmpeg -y -i out/video.mp4 -i public/sfx_track.mp3 \
-                -filter_complex "[1:a]volume=1.0[aout]" \
-                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_audio.mp4
-            fi
-            mv out/video_with_audio.mp4 out/video.mp4
+          if [ "$HAS_VIDEO_AUDIO" -eq 1 ]; then
+            ffmpeg -y -i out/video.mp4 -i public/sfx_track.mp3 \
+              -filter_complex "[1:a]volume=1.0[sfx];[0:a][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+              -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k out/video_with_audio.mp4
+          else
+            ffmpeg -y -i out/video.mp4 -i public/sfx_track.mp3 \
+              -filter_complex "[1:a]volume=1.0[aout]" \
+              -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest out/video_with_audio.mp4
           fi
+          mv out/video_with_audio.mp4 out/video.mp4
 
-      - name: Publish Video & Notify Make.com (Account 1)
-        continue-on-error: true
+      - name: Publish Release & Notify Make.com
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL_1 }}
+          MAKE_WEBHOOK_URL_1: ${{ secrets.MAKE_WEBHOOK_URL_1 }}
+          MAKE_WEBHOOK_URL_2: ${{ secrets.MAKE_WEBHOOK_URL_2 }}
           PAYLOAD_JSON: ${{ toJson(github.event.client_payload) }}
         run: |
           TAG="video-$(date +%Y%m%d-%H%M%S)"
           gh release create "$TAG" out/video.mp4 --title "$TAG" --notes "Auto-generated shorts"
-          export VIDEO_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/video.mp4"
-          python3 - <<'PY' | curl -sS -f -X POST "$MAKE_WEBHOOK_URL" -H "Content-Type: application/json" -d @-
+          VIDEO_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/video.mp4"
+
+          python3 - <<'PY' > /tmp/webhook_body.json
           import json
           import os
           import re
@@ -134,42 +111,10 @@ jobs:
           print(json.dumps(body, ensure_ascii=False))
           PY
 
-      - name: Publish Video & Notify Make.com (Account 2)
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL_2 }}
-          PAYLOAD_JSON: ${{ toJson(github.event.client_payload) }}
-        run: |
-          LATEST_TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
-          export VIDEO_URL="https://github.com/${{ github.repository }}/releases/download/${LATEST_TAG}/video.mp4"
-          python3 - <<'PY' | curl -sS -f -X POST "$MAKE_WEBHOOK_URL" -H "Content-Type: application/json" -d @-
-          import json
-          import os
-          import re
+          if [ -n "$MAKE_WEBHOOK_URL_1" ]; then
+            curl -sS -f -X POST "$MAKE_WEBHOOK_URL_1" -H "Content-Type: application/json" --data-binary @/tmp/webhook_body.json || true
+          fi
 
-          raw = os.environ.get("PAYLOAD_JSON", "").strip()
-          p = json.loads(raw) if raw and raw not in ("null", "{}") else {}
-
-          def fix_newlines(val):
-              if not isinstance(val, str):
-                  return ""
-              s = val.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\r\n", "\n").replace("\r", "\n")
-              if "\n" not in s:
-                  s = s.replace("  ", "\n\n")
-                  s = re.sub(r"\s*\[체크리스트\]\s*", "\n\n[체크리스트]\n", s)
-                  s = re.sub(r"\s+(?=\d+\.\s)", "\n", s)
-                  s = re.sub(r"\s*(?=📌|🔗|👉)", "\n\n", s)
-                  s = re.sub(r"\s+(?=#)", "\n\n", s)
-              return re.sub(r"\n{3,}", "\n\n", s).strip()
-
-          body = {
-              "video_url": os.environ.get("VIDEO_URL", ""),
-              "top_title": p.get("top_title") or "캐나다 정착 필수 팁",
-              "caption": fix_newlines(p.get("caption", "")),
-              "yt_description": fix_newlines(p.get("yt_description", "")),
-              "threads_post": fix_newlines(p.get("threads_post", "")),
-              "threads_reply": fix_newlines(p.get("threads_reply", "")),
-          }
-          print(json.dumps(body, ensure_ascii=False))
-          PY
+          if [ -n "$MAKE_WEBHOOK_URL_2" ]; then
+            curl -sS -f -X POST "$MAKE_WEBHOOK_URL_2" -H "Content-Type: application/json" --data-binary @/tmp/webhook_body.json || true
+          fi
