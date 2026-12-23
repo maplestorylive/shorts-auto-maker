@@ -851,42 +851,31 @@ def _normalize_cue_timeline(cues: list[dict], duration_frames: int) -> list[dict
     return deduped
 
 
-def _split_semantic_cue_lines(sentence: str) -> list[str]:
-    s = re.sub(r"\s+", " ", sentence).strip()
-    if not s:
-        return []
-    if len(s) <= 16:
+def _split_cue_for_two_line_64px(text: str) -> list[str]:
+    """64px 하한·952px 폭 기준 2줄을 넘길 가능성이 큰 문장을 의미 단위 큐 2개로 나눈다."""
+    s = re.sub(r"\s+", " ", text).strip()
+    if len(s) <= 28:
         return [s]
 
-    if "," in s:
-        idx = s.find(",")
-        left = s[: idx + 1].strip()
-        right = s[idx + 1 :].strip()
-        if len(left.split()) >= 2 and len(left) >= 5 and len(right.split()) >= 2:
-            return [left, right]
+    # 1순위: 쉼표 뒤 분할
+    m = re.search(r"^(.{8,26}?,)\s+(.+)$", s)
+    if m and len(m.group(1).split()) >= 2 and len(m.group(2).split()) >= 2:
+        return [m.group(1).strip(), m.group(2).strip()]
 
     words = s.split()
-    if len(words) <= 1:
+    if len(words) < 4:
         return [s]
 
-    best_idx = 1
-    best_score = float("inf")
-    for idx in range(1, len(words)):
-        left = " ".join(words[:idx])
-        right = " ".join(words[idx:])
-        penalty = 0
-        if idx == 1 and len(left) <= 4:
-            penalty += 30
-        if idx == len(words) - 1 and len(right) <= 4:
-            penalty += 30
-        if left.endswith(","):
-            penalty -= 12
-        score = abs(len(left) - len(right)) + penalty
-        if score < best_score:
-            best_score = score
-            best_idx = idx
-
-    return [" ".join(words[:best_idx]), " ".join(words[best_idx:])]
+    best_i = len(words) // 2
+    best_diff = float("inf")
+    for i in range(2, len(words) - 1):
+        left = " ".join(words[:i])
+        right = " ".join(words[i:])
+        diff = abs(len(left) - len(right))
+        if diff < best_diff:
+            best_diff = diff
+            best_i = i
+    return [" ".join(words[:best_i]), " ".join(words[best_i:])]
 
 
 def _merge_short_cues_preserve_timing(cues: list[dict]) -> list[dict]:
@@ -926,14 +915,13 @@ def build_cues_from_original_text(
     if not word_boundaries:
         return _normalize_cue_timeline(build_fallback_cues(original_text, duration_frames), duration_frames)
 
-    chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", original_text.strip()) if c.strip()]
-    if not chunks:
-        chunks = [original_text.strip()]
+    sentences = [c.strip() for c in re.split(r"(?<=[.!?])\s+", original_text.strip()) if c.strip()]
+    if not sentences:
+        sentences = [original_text.strip()]
 
     refined_chunks: list[str] = []
-    for chunk in chunks:
-        lines = _split_semantic_cue_lines(chunk)
-        refined_chunks.append("\n".join(lines))
+    for sent in sentences:
+        refined_chunks.extend(_split_cue_for_two_line_64px(sent))
 
     def _norm_token(s: str) -> str:
         return re.sub(r"[^\w가-힣]+", "", s).lower()
