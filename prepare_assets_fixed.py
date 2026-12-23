@@ -38,7 +38,7 @@ VOICE = "ko-KR-YuJinNeural"
 PITCH = "+3%"
 RATE = "+10%"
 FPS = 30
-HERO_INTRO_SEC = 2.0
+HERO_INTRO_SEC = 1.0
 AZURE_SPEECH_KEY = os.environ.get("AZURE_SPEECH_KEY", "").strip()
 AZURE_SPEECH_REGION = os.environ.get("AZURE_SPEECH_REGION", "").strip()
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
@@ -110,7 +110,7 @@ TTS_PRONUNCIATION_MAP = {
     r"\bPR\b": "피알",
     r"\bGCKey\b": "지씨키",
     r"\bLMIA\b": "엘엠아이에이",
-    r"\bSIN\b": "신",
+    r"\bSIN(?=(?:은|는|이|가|을|를|도|만|의|에|에서|로|으로|와|과)?(?:\s|[.,!?]|$))": "신",
     r"\bNOC\b": "엔오씨",
     r"\bCRA\b": "씨알에이",
     r"\bTFSA\b": "티에프에스에이",
@@ -893,14 +893,22 @@ def _split_cue_for_two_line_64px(text: str) -> list[str]:
     if len(words) < 4:
         return [s]
 
+    # 의미 단위로 자연스럽게 끊기기 좋은 어미/접속 패턴에 가산점 부여
+    good_break_re = re.compile(r"(다면|으면|니까|지만|는데|해서|하고|하며|거나|은|는|이|가|을|를|에|에서|으로|로|,)$")
+    avoid_start_re = re.compile(r"^(없다면|있다면|없으면|있으면|못|안|잘|꼭|더|좀|다)$")
+
     best_i = len(words) // 2
-    best_diff = float("inf")
+    best_score = float("inf")
     for i in range(2, len(words) - 1):
         left = " ".join(words[:i])
         right = " ".join(words[i:])
-        diff = abs(len(left) - len(right))
-        if diff < best_diff:
-            best_diff = diff
+        score = float(abs(len(left) - len(right)))
+        if good_break_re.search(words[i - 1]):
+            score -= 6.0
+        if avoid_start_re.match(words[i]):
+            score += 8.0
+        if score < best_score:
+            best_score = score
             best_i = i
     return [" ".join(words[:best_i]), " ".join(words[best_i:])]
 
