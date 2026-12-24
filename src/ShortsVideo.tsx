@@ -70,6 +70,7 @@ const CREAM_CARD = "#FFFDF7";
 const ACCENT_RED = "#C92A2A";
 const ACCENT_SHADOW_RED = "#9E2A2B";
 const ACCENT_YELLOW = "#FFD400";
+const BGM_PLAYBACK_VOLUME = 0.28;
 
 const NUMBER_AMOUNT_REGEX =
   /(\$?\d[\d,.]*(?:\s*(?:만|억))?(?:\s*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|가지|건|종|점|GB|MB|TB|V|CAD|USD|KRW))?)/g;
@@ -1674,7 +1675,7 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
   const progress = Math.min(1, Math.max(0, frame / Math.max(1, durationInFrames)));
   const allScenesText = scenes.map((s) => s.text).join(" ");
   const topicLabel = getTopicLabel(topTitle, allScenesText);
-  const resolvedBgmFile = (bgmFile && bgmFile.trim()) || "bgm.mp3";
+  const resolvedBgmFile = bgmFile && bgmFile.trim() ? bgmFile.trim() : null;
 
   let currentStep = 1;
   let currentSceneStart = 0;
@@ -1738,7 +1739,9 @@ export const ShortsVideo: React.FC<ShortsProps> = ({
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000", overflow: "hidden" }}>
-      <Audio src={staticFile(resolvedBgmFile)} volume={0.22} loop />
+      {resolvedBgmFile && (
+        <Audio src={staticFile(resolvedBgmFile)} volume={BGM_PLAYBACK_VOLUME} loop />
+      )}
 
       <Series>
         {scenes.map((scene, index) => (
