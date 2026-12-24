@@ -70,7 +70,7 @@ const CREAM_CARD = "#FFFDF7";
 const ACCENT_RED = "#C92A2A";
 const ACCENT_SHADOW_RED = "#9E2A2B";
 const ACCENT_YELLOW = "#FFD400";
-const BGM_PLAYBACK_VOLUME = 0.28;
+const BGM_PLAYBACK_VOLUME = 0.20;
 
 const NUMBER_AMOUNT_REGEX =
   /(\$?\d[\d,.]*(?:\s*(?:만|억))?(?:\s*(?:%|달러|원|년|월|일|주|개월|시간|분|초|배|명|개|가지|건|종|점|GB|MB|TB|V|CAD|USD|KRW))?)/g;
