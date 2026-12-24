@@ -61,7 +61,8 @@ BGM_QUERIES = [
     "calm acoustic background",
     "soft piano instrumental",
 ]
-BGM_VOLUME = 0.25
+# BGM은 python에서 loudnorm=I=-18로 정규화만 하고, 최종 볼륨은 Remotion TSX에서 1회만 제어
+BGM_VOLUME = 1.0
 
 BLOCKED_BGM_TERMS = [
     "ocean",
@@ -139,6 +140,19 @@ TTS_PRONUNCIATION_MAP = {
     r"(\d+)\s*GB\b": r"\1기가",
 }
 
+_KO_DIGITS = {
+    "0": "영",
+    "1": "일",
+    "2": "이",
+    "3": "삼",
+    "4": "사",
+    "5": "오",
+    "6": "육",
+    "7": "칠",
+    "8": "팔",
+    "9": "구",
+}
+
 BLOCKED_MEDIA_TERMS = [
     "flag",
     "flags",
@@ -163,6 +177,45 @@ FALLBACK_QUERIES = [
 ]
 
 
+def _int_to_korean(n: int) -> str:
+    if n == 0:
+        return "영"
+    units = ["", "십", "백", "천"]
+    big_units = ["", "만", "억", "조"]
+    result = []
+    big_idx = 0
+    while n > 0:
+        chunk = n % 10000
+        if chunk > 0:
+            chunk_str = []
+            for i in range(4):
+                digit = chunk % 10
+                if digit > 0:
+                    if digit == 1 and i > 0:
+                        chunk_str.append(units[i])
+                    else:
+                        chunk_str.append(_KO_DIGITS[str(digit)] + units[i])
+                chunk //= 10
+            result.append("".join(reversed(chunk_str)) + big_units[big_idx])
+        n //= 10000
+        big_idx += 1
+    return "".join(reversed(result))
+
+
+def number_to_korean_price(num_str: str) -> str:
+    cleaned = num_str.replace(",", "").strip()
+    if "." in cleaned:
+        int_part, dec_part = cleaned.split(".", 1)
+        int_val = int(int_part) if int_part else 0
+        dec_trimmed = dec_part.rstrip("0")
+        ko_int = _int_to_korean(int_val)
+        if not dec_trimmed:
+            return ko_int
+        ko_dec = "".join(_KO_DIGITS[d] for d in dec_trimmed if d in _KO_DIGITS)
+        return f"{ko_int} 점 {ko_dec}"
+    return _int_to_korean(int(cleaned))
+
+
 def normalize_text(text: str) -> str:
     cleaned = text.strip()
     for pattern, repl in TERM_REPLACEMENTS.items():
@@ -172,8 +225,38 @@ def normalize_text(text: str) -> str:
 
 def build_tts_text(display_text: str) -> str:
     spoken = display_text
+
+    # 1) CAN$, CAD$, CDN$, CA$ + 숫자 → 한글 숫자 + 캐나다달러
+    def _repl_cad(match: re.Match) -> str:
+        num = match.group(1)
+        return f"{number_to_korean_price(num)} 캐나다달러"
+
+    spoken = re.sub(
+        r"(?:CAN|CAD|CDN|CA)\s*\$\s*([\d,]+(?:\.\d+)?)",
+        _repl_cad,
+        spoken,
+        flags=re.IGNORECASE,
+    )
+
+    # 2) 남은 $ + 숫자 → 한글 숫자 + 달러
+    def _repl_dollar(match: re.Match) -> str:
+        num = match.group(1)
+        return f"{number_to_korean_price(num)} 달러"
+
+    spoken = re.sub(r"\$\s*([\d,]+(?:\.\d+)?)", _repl_dollar, spoken)
+
+    # 3) 단독 통화 기호/약어 폴백
+    spoken = re.sub(r"(?:CAN|CAD|CDN|CA)\s*\$", "캐나다달러", spoken, flags=re.IGNORECASE)
+    spoken = spoken.replace("$", "달러")
+
+    # 4) 숫자 뒤에 붙은 kg / L만 단위로 변환 (영문 약어 오변환 방지)
+    spoken = re.sub(r"(\d+(?:\.\d+)?)\s*kg\b", r"\1킬로그램", spoken, flags=re.IGNORECASE)
+    spoken = re.sub(r"(\d+(?:\.\d+)?)\s*L\b", r"\1리터", spoken)
+
+    # 5) 기존 발음 사전 적용
     for pattern, repl in TTS_PRONUNCIATION_MAP.items():
         spoken = re.sub(pattern, repl, spoken, flags=re.IGNORECASE)
+
     return re.sub(r"\s+", " ", spoken).strip()
 
 
@@ -751,7 +834,7 @@ def prepare_auto_bgm(total_duration_sec: float, output_path: str = "public/bgm.m
         "-t",
         f"{total_duration_sec:.2f}",
         "-af",
-        f"loudnorm=I=-24:TP=-3:LRA=7,volume={volume},afade=t=in:st=0:d=0.5,afade=t=out:st={fade_out_start:.2f}:d=1.0",
+        f"loudnorm=I=-18:TP=-2.0:LRA=7,volume={volume},afade=t=in:st=0:d=0.5,afade=t=out:st={fade_out_start:.2f}:d=1.0",
         "-ar",
         "44100",
         "-ac",
@@ -762,7 +845,7 @@ def prepare_auto_bgm(total_duration_sec: float, output_path: str = "public/bgm.m
     ]
     subprocess.run(cmd, check=True)
     shutil.move(mixed_tmp, output_path)
-    print(f"BGM 준비 완료 (volume={volume}, duration={total_duration_sec:.2f}s) -> {output_path}")
+    print(f"BGM 준비 완료 (loudnorm=-18dB, volume={volume}, duration={total_duration_sec:.2f}s) -> {output_path}")
 
 
 def generate_pop_sfx(sfx_path: str = "/tmp/sfx_pop.wav"):
@@ -897,7 +980,6 @@ def _split_cue_for_two_line_64px(text: str) -> list[str]:
     if len(words) < 4:
         return [s]
 
-    # 의미 단위로 자연스럽게 끊기기 좋은 어미/접속 패턴에 가산점 부여
     good_break_re = re.compile(r"(다면|으면|니까|지만|는데|해서|하고|하며|거나|은|는|이|가|을|를|에|에서|으로|로|,)$")
     avoid_start_re = re.compile(r"^(없다면|있다면|없으면|있으면|못|안|잘|꼭|더|좀|다)$")
 
@@ -1159,7 +1241,7 @@ async def generate_audio_and_cues(
     tail_padding_sec: float = 0.15,
 ):
     words: list[dict] = []
-    used_engine = "gemini"
+    print(f"[TTS 입력] {spoken_text}")
 
     try:
         generate_gemini_tts_mp3(
@@ -1170,7 +1252,6 @@ async def generate_audio_and_cues(
         print(f"[TTS] Gemini ({GEMINI_TTS_VOICE}) 생성 완료 -> {audio_path}")
     except Exception as e:
         print(f"[TTS] Gemini 실패({e}) -> Azure 폴백 시도")
-        used_engine = "azure"
         words = generate_azure_tts_mp3(spoken_text=spoken_text, audio_path=audio_path)
         print(f"[TTS] Azure ({VOICE}) 폴백 완료 -> {audio_path}")
 
